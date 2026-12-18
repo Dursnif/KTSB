@@ -47,10 +47,12 @@ from ruamel.yaml.representer import RoundTripRepresenter
 from ruamel.yaml.resolver import VersionedResolver
 from ruamel.yaml.scalarint import OctalInt
 
+from kaare_core.paths import ktsb_root
+
 _log = logging.getLogger(__name__)
 
-CONFIG_DIR = Path("/kaare/configs")
-DEFAULT_DIR = Path("/kaare/configs_default")
+CONFIG_DIR = ktsb_root() / "configs"
+DEFAULT_DIR = ktsb_root() / "configs_default"
 HISTORY_DIRNAME = ".history"
 LOCK_DIRNAME = ".lock"
 SNAPSHOT_DIRNAME = "_snapshots"

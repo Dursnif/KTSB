@@ -75,6 +75,13 @@ def _image(img: Any) -> str:
     return img if img.startswith(("https://", "http://")) else ""
 
 
+def _as_list(v: Any) -> list:
+    """A list field as a list: one string (some sites give the ingredients so) is one item, never its letters."""
+    if v is None:
+        return []
+    return v if isinstance(v, list) else [v]
+
+
 def normalize(r: dict, source_url: str = "") -> dict:
     yld = r.get("recipeYield")
     if isinstance(yld, list):
@@ -84,7 +91,7 @@ def normalize(r: dict, source_url: str = "") -> dict:
         "image": _image(r.get("image")),
         "minutes": _minutes(r.get("totalTime")) or (_minutes(r.get("prepTime")) + _minutes(r.get("cookTime"))),
         "yield": _clean(yld),
-        "ingredients": [_clean(i) for i in (r.get("recipeIngredient") or [])][:MAX_ITEMS],
+        "ingredients": [_clean(i) for i in _as_list(r.get("recipeIngredient"))][:MAX_ITEMS],
         "steps": _steps(r.get("recipeInstructions") or []),
         "source": source_url,
     }

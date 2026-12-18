@@ -68,8 +68,8 @@ def test_get_service_ollama_returns_something():
 
 
 def test_get_service_ha_url_is_string():
-    result = get_service("home_assistant", "url")
-    assert isinstance(result, str) and len(result) > 0
+    # a fresh install has no Home Assistant address yet: the template's "" is a valid answer, None is not
+    assert isinstance(get_service("home_assistant", "url"), str)
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────

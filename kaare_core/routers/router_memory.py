@@ -10,6 +10,7 @@ import kaare_core.app_state as app_state
 from kaare_core.background import spawn
 from kaare_core.config import now_local
 from kaare_core.memory.long_term import get_ltm
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 from kaare_core.users.auth import require_admin as _require_admin
 
@@ -31,7 +32,7 @@ def _load_env_file(path: str, env: dict) -> None:
 
 def _last_episode_ts() -> str | None:
     try:
-        conn = sqlite_files.connect("/kaare/state/memory/interactions.db")
+        conn = sqlite_files.connect(f"{ktsb_root()}/state/memory/interactions.db")
         row = conn.execute("SELECT MAX(ts_created) FROM episodes").fetchone()
         conn.close()
         return row[0] if row else None
@@ -72,28 +73,10 @@ async def _stream_nightjob_proc(proc) -> None:
         st["finished_at"] = now_local().isoformat()
 
 
-@router.get("/api/memory/recent")
-def api_memory_recent(limit: int = 20, _u=Depends(_require_admin)):
-    try:
-        rows = get_ltm().get_recent(limit=limit)
-        return {"ok": True, "count": len(rows), "interactions": rows}
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
-
-
 @router.get("/api/memory/stats")
 def api_memory_stats(_u=Depends(_require_admin)):
     try:
         return {"ok": True, **get_ltm().get_stats()}
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
-
-
-@router.get("/api/memory/search")
-def api_memory_search(q: str, limit: int = 8, _u=Depends(_require_admin)):
-    try:
-        hits = get_ltm().search_interactions(q, limit=limit)
-        return {"ok": True, "query": q, "count": len(hits), "hits": hits}
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
@@ -103,14 +86,14 @@ async def api_memory_compress(_u=Depends(_require_admin)):
     if _NIGHTJOB_STATUS["running"]:
         return {"status": "already_running"}
     try:
-        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONPATH": "/kaare"}
-        _load_env_file("/kaare/configs/kare_llm.env", env)
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONPATH": str(ktsb_root())}
+        _load_env_file(f"{ktsb_root()}/configs/kare_llm.env", env)
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
-            "/kaare/kaare_nightjob.py",
+            f"{ktsb_root()}/kaare_nightjob.py",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            cwd="/kaare",
+            cwd=str(ktsb_root()),
             env=env,
         )
         app_state._NIGHTJOB_PROC = proc
@@ -137,5 +120,7 @@ async def api_memory_compress_status(_u=Depends(_require_admin)):
     return {**_NIGHTJOB_STATUS, "last_episode_ts": _last_episode_ts()}
 
 
+# GET /api/memory/recent and /api/memory/search removed (DT05, 2026-12-18): they returned raw conversations of every
+# user and had no reader in the GUI or the code.
 # /api/memory/add and /api/memory/query removed (P120 Phase 3): they forwarded to a memory-LLM
 # at 127.0.0.1:11434 that does not exist — always failed, no caller, and took user_id from the body.

@@ -18,19 +18,19 @@ import logging
 import re
 import time
 from datetime import datetime
-from pathlib import Path
 
 from adapters.llm_adapter import CFG as LLM_CFG
 from adapters.llm_adapter import call_llm_chat
 from kaare_core.config import get_local_tz
 from kaare_core.frigate_user import inner_context, query
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import limits, rotation
 from kaare_core.tools.i18n import get_lang
 from services.inner_voices import common
 
 log = logging.getLogger("inner_voices")
 
-STATE = Path("/kaare/state")
+STATE = ktsb_root() / "state"
 DIGEST = STATE / "argus" / "digest.txt"
 JING_THOUGHTS = STATE / "jing_thoughts.txt"
 INNER_THOUGHTS = STATE / "inner_thoughts.txt"

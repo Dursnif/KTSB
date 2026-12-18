@@ -11,25 +11,25 @@ Mønster: identisk med think_cache.py (rullerende JSONL med trim).
 import json
 import logging
 from datetime import UTC, datetime
-from pathlib import Path
 
 import yaml as _yaml
 
 from kaare_core.memory.long_term import hidden_episode_ids
+from kaare_core.paths import ktsb_root
 
 logger = logging.getLogger(__name__)
 
 
 def _load_settings() -> dict:
     try:
-        with open("/kaare/configs/settings.yaml", encoding="utf-8") as f:
+        with open(f"{ktsb_root()}/configs/settings.yaml", encoding="utf-8") as f:
             return _yaml.safe_load(f) or {}
     except Exception:
         return {}
 
 
 _cfg = _load_settings().get("semantic_memory", {})
-_FALLBACK_PATH = Path("/kaare/state/semantic_memory_fallback.jsonl")
+_FALLBACK_PATH = ktsb_root() / "state/semantic_memory_fallback.jsonl"
 _MAX_ENTRIES: int = int(_cfg.get("fallback_max_entries", 500))
 _TRIM_MARGIN: int = int(_cfg.get("trim_margin", 50))
 _TRIM_THRESHOLD: int = _MAX_ENTRIES + _TRIM_MARGIN

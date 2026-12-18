@@ -92,6 +92,12 @@ export async function apiSystemOverview() {
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
+// P120-u01 E7: must the first admin still choose a PIN? (the login page shows the one-time-code hint only then)
+export async function apiFirstLoginPending(): Promise<boolean> {
+  const { data } = await api.get("/api/auth/first_login");
+  return Boolean(data?.pending);
+}
+
 export async function apiLogin(username: string, pin: string) {
   const { data } = await api.post("/api/auth/login", { username, pin });
   return data as { token: string; user: KaareUser; must_change_pin: boolean };
@@ -842,8 +848,15 @@ export async function apiGetToolPermissions(): Promise<ToolPermissions> {
   return data;
 }
 
+// P153-s06: send only what the role matrix owns — the object from the GET also holds agent_tools (Settings → Agenter),
+// and sending it back could undo a change made there in the meantime. The server ignores other keys too.
 export async function apiSaveToolPermissions(data: ToolPermissions): Promise<{ ok: boolean; error?: string }> {
-  const { data: res } = await api.put("/api/admin/tool_permissions", data);
+  const body = {
+    always_included: data.always_included,
+    roles: data.roles,
+    ...(data.no_always_included !== undefined ? { no_always_included: data.no_always_included } : {}),
+  };
+  const { data: res } = await api.put("/api/admin/tool_permissions", body);
   return res;
 }
 
@@ -877,9 +890,22 @@ export async function apiPutMediaHost(media_host: string): Promise<{ ok: boolean
   return data;
 }
 
-export async function apiRestartService(key: ServiceKey): Promise<{ ok: boolean; unit?: string; error?: string }> {
+export type RestartServiceResult = {
+  ok: boolean; unit?: string; error?: string;
+  // N48 B1: `ok` means the service answers again; `not_ready` = started but did not come back in time
+  code?: "not_ready"; started?: boolean; ready?: boolean; check?: "port" | "stable" | "docker_health"; waited_s?: number;
+  // restarting the API itself: watch /api/admin/boot_id until a new id answers
+  self?: boolean; boot_id?: string; ready_timeout_s?: number;
+};
+
+export async function apiRestartService(key: ServiceKey): Promise<RestartServiceResult> {
   const { data } = await api.post(`/api/admin/restart/${key}`);
   return data;
+}
+
+export async function apiBootId(): Promise<string> {
+  const { data } = await api.get<{ boot_id: string }>("/api/admin/boot_id", { timeout: 3000 });
+  return data.boot_id;
 }
 
 export async function apiSettingsRollback(): Promise<{ ok: boolean; restored: string[]; errors: string[] }> {
@@ -1258,6 +1284,10 @@ export type NetworkSettings = {
   vpn_subnet: string;
   trusted_proxies: string[];
   api_docs: boolean;
+  // P120-u01 E6: connections whose source KTSB cannot see (Docker Desktop)
+  unseen_sources: "home" | "not_home";
+  unseen_seen: boolean;
+  unseen_ack: boolean;
 };
 
 export async function apiGetNetwork(): Promise<NetworkSettings> {
@@ -1265,7 +1295,9 @@ export async function apiGetNetwork(): Promise<NetworkSettings> {
   return data;
 }
 
-export async function apiPutNetwork(payload: Partial<NetworkSettings>): Promise<NetworkSettings> {
+export async function apiPutNetwork(
+  payload: Partial<Omit<NetworkSettings, "unseen_seen">>,
+): Promise<NetworkSettings> {
   const { data } = await api.put("/api/settings/network", payload);
   return data;
 }

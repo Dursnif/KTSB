@@ -1,8 +1,8 @@
 import logging
-from pathlib import Path
 
 import yaml
 
+from kaare_core.paths import ktsb_root
 from kaare_core.voice.base import BaseVoiceProvider
 from kaare_core.voice.providers.airplay import AirPlayProvider
 from kaare_core.voice.providers.chromecast import ChromecastProvider
@@ -14,7 +14,7 @@ from kaare_core.voice.providers.wyoming import WyomingProvider
 
 log = logging.getLogger(__name__)
 
-_PROVIDERS_CONFIG_PATH = Path("/kaare/configs/voice_providers.yaml")
+_PROVIDERS_CONFIG_PATH = ktsb_root() / "configs/voice_providers.yaml"
 
 
 class VoiceProviderRegistry:

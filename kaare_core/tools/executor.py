@@ -8,7 +8,6 @@ import base64 as _b64
 import logging
 import time as _time
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -17,7 +16,7 @@ import httpx
 from adapters.display_adapter import get_display_nodes, send_display
 from adapters.image_generation_adapter import edit_image, generate_image
 from adapters.weather_adapter import fetch_weather as _fetch_weather
-from kaare_core import receipts, rooms
+from kaare_core import access, receipts, rooms, turn_lang
 from kaare_core.app_state import get_stm
 from kaare_core.config import get_llm_config as _llm_cfg
 from kaare_core.config import get_local_tz, now_local
@@ -25,6 +24,7 @@ from kaare_core.config import get_service as _svc
 from kaare_core.image_store import find_image, list_images
 from kaare_core.memory import learning_store
 from kaare_core.memory.long_term import get_ltm
+from kaare_core.paths import ktsb_root
 from kaare_core.service_auth import service_headers
 from kaare_core.tools import (
     executor_agents,
@@ -47,6 +47,7 @@ from kaare_core.tools.agenda import (
     resolve,
     resolved_read,
 )
+from kaare_core.tools.arg_coerce import str_list
 from kaare_core.tools.i18n import get_lang, t
 from kaare_core.tools.lessons import lesson_add, lesson_delete, lesson_edit, lesson_read
 from kaare_core.tools.lister import (
@@ -86,7 +87,6 @@ from kaare_core.tools.trace_reader import (
     get_trace,
 )
 from kaare_core.users import store as users_store
-from kaare_core.users.profile_manager import get_unlock_config
 from kaare_core.voice import cast_client
 
 logger = logging.getLogger(__name__)
@@ -134,7 +134,8 @@ _LOCKED_TOOLS: frozenset[str] = frozenset(
 # These tools are locked by default but can be opened globally (no unlock needed)
 # if the user has enabled global_lists in their unlock config.
 _GLOBAL_LIST_TOOLS: frozenset[str] = frozenset({"note", "notat"})
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+access.register_locked_tools(_LOCKED_TOOLS)  # the node-lock step of the one gate uses this list
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 
 
 def _local_tz() -> ZoneInfo:
@@ -225,7 +226,7 @@ def _announce_stm(arguments: dict, text: str, played: list[str], outcome: str, l
 
 async def _dispatch(name: str, arguments: dict[str, Any]) -> str:
     """Dispatcher — kalles fra execute_tool. Returnerer alltid streng."""
-    lang = get_lang(arguments.get("_user_id", "global"))
+    lang = turn_lang.of_args(arguments, get_lang)
 
     if name in executor_ha.HA_TOOLS:
         return await executor_ha.dispatch(name, arguments)
@@ -453,9 +454,7 @@ async def _dispatch(name: str, arguments: dict[str, Any]) -> str:
                     receipt_who=user_id,
                 )
             if action == "read":
-                ids = arguments.get("note_ids") or []
-                if isinstance(ids, str):
-                    ids = [x for x in ids.replace(",", " ").split() if x]
+                ids = str_list(arguments.get("note_ids"), split_spaces=True)  # arrives as a JSON string live
                 return kare_note_read(
                     search=(arguments.get("search") or ""),
                     date_from=(arguments.get("date_from") or ""),
@@ -847,7 +846,7 @@ async def _dispatch(name: str, arguments: dict[str, Any]) -> str:
                 resp = await client.post(
                     f"{_VOICE_BRIDGE_URL}/speak",
                     json=payload,
-                    headers=service_headers(),
+                    headers={**service_headers(), **access.headers()},  # the turn's context (P120-u01)
                 )
             if resp.status_code == 404:
                 detail = (resp.json() or {}).get("detail") or {}
@@ -951,19 +950,14 @@ async def execute_tool(name: str, arguments: dict[str, Any]) -> str:
     Utfører ett tool-kall og logger det.
     Returnerer alltid en streng — aldri exception.
     """
-    lang = get_lang(arguments.get("_user_id", "global"))
+    lang = turn_lang.of_args(arguments, get_lang)
 
-    # Voice node gating: block personal tools when session is locked
-    if arguments.get("_node_locked"):
-        if name in _LOCKED_TOOLS:
-            return t("voice_tool_blocked", lang)
-        if name in _GLOBAL_LIST_TOOLS:
-            uid = arguments.get("_user_id", "global")
-            try:
-                if not get_unlock_config(uid).get("global_lists", False):
-                    return t("voice_tool_blocked", lang)
-            except Exception:
-                return t("voice_tool_blocked", lang)
+    # The one gate (P120-u01): identity → role → network → node lock → origin, under the request's context, for every
+    # caller. A refusal is the tool's answer, in plain words; the tool does not run.
+    decision = access.decide(name, arguments, lang=lang)
+    if not decision:
+        _log_tool(name, arguments, decision.text, 0)
+        return decision.text
 
     t0 = _time.time()
     _rcpt = receipts.acting_as(arguments.get("_user_id") or "global")  # change/removal receipts (receipts.change)
@@ -974,6 +968,7 @@ async def execute_tool(name: str, arguments: dict[str, Any]) -> str:
     finally:
         receipts.done(_rcpt)
     duration_ms = int((_time.time() - t0) * 1000)
+    access.observe(name)  # outside text / a camera description in the result raises the turn's origin
 
     # timer tools log themselves via timer_service
     if name not in ("set_timer", "cancel_timer", "list_timers", "timer"):

@@ -11,15 +11,15 @@ Modes per section in settings.yaml: all / selected (allowed_users) / admin_only.
 """
 
 import logging
-from pathlib import Path
 
 import yaml
 
+from kaare_core.paths import ktsb_root
 from kaare_core.users.store import ANONYMOUS_IDS, get_user
 
 logger = logging.getLogger(__name__)
 
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 
 
 def contributor_allowed(section: str, default_mode: str, user_id: str) -> bool:

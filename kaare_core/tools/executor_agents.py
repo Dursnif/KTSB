@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from kaare_core import turn_lang
 from kaare_core.agents.mechanic import job_store
 from kaare_core.agents.mechanic.tools import (
     ANALYTIKER_TOOLS,
@@ -46,15 +47,16 @@ from kaare_core.model_lock import (
     restartable_containers,
     role_url,
 )
+from kaare_core.paths import ktsb_root
 from kaare_core.think_strip import strip_think_block
 from kaare_core.tools.i18n import get_lang, t
 from kaare_core.tools.shared_tools import english_content_note
 from kaare_core.tools.think_cache import log_think
 
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 _MECHANIC_DIR = Path(__file__).parent.parent / "agents" / "mechanic"
 _MAX_SEARCH_CHARS = 12000
-_ALLOWED_BASE = "/kaare"
+_ALLOWED_BASE = str(ktsb_root())
 
 AGENT_TOOLS = {
     "mechanic",
@@ -110,7 +112,7 @@ def _load_mechanic_personality(role: str = "standard", lang: str = "nb") -> str:
 
 def _load_mechanic_memory() -> str:
     try:
-        content = Path("/kaare/state/mechanic_memory.md").read_text(encoding="utf-8").strip()
+        content = (ktsb_root() / "state/mechanic_memory.md").read_text(encoding="utf-8").strip()
         return content if content else ""
     except Exception:
         return ""
@@ -183,7 +185,7 @@ async def _search_argus(
 
 # ── Mechanic search (file/grep/log fetch + one-shot summary) ─────────────────
 
-_LOG_DIR = Path("/kaare/logs")
+_LOG_DIR = ktsb_root() / "logs"
 
 
 def _job_result_text(job_id: str, lang: str) -> str:
@@ -437,7 +439,7 @@ async def _mechanic_search(arguments: dict, lang: str) -> str:
         from_line=_as_int(arguments.get("from_line")),
         to_line=_as_int(arguments.get("to_line")),
         pattern=arguments.get("pattern", ""),
-        directory=arguments.get("directory", "/kaare"),
+        directory=arguments.get("directory", str(ktsb_root())),
         service=arguments.get("service", ""),
         log_file=arguments.get("log_file", ""),
         lines=_as_int(arguments.get("lines"), 100),
@@ -588,7 +590,7 @@ async def _ask_mechanic(task: str, arguments: dict, lang: str) -> str:
 
 
 async def dispatch(name: str, arguments: dict) -> str:
-    lang = get_lang(arguments.get("_user_id", "global"))
+    lang = turn_lang.of_args(arguments, get_lang)
     user_id = arguments.get("_user_id", "global")
 
     # ── mechanic (unified action-based tool) ──────────────────────────────────

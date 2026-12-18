@@ -7,6 +7,7 @@ import logging
 import os
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ except ImportError:
     QdrantClient = None
 
 from kaare_core import image_store, log_buffer, model_enforcement, receipts
+from kaare_core.paths import ktsb_root
 from kaare_core.tools import shared_tools
 
 try:  # the STM pulls in crypto (PyNaCl), which the voice venv does not have
@@ -38,6 +40,18 @@ try:  # same reason: the Frigate store pulls in the user stack
     from kaare_core.frigate_user import store as frigate_store
 except ImportError:
     frigate_store = None
+try:  # the one gate's request context (_a_request_context)
+    from kaare_core import access
+except ImportError:
+    access = None
+try:  # the Frigate settings file (_a_household_with_frigate)
+    from kaare_core.frigate_user import settings as frigate_settings
+except ImportError:
+    frigate_settings = None
+try:  # DT05-s02: the kept event snapshots' folder (the question filter stats it)
+    from kaare_core.domain import frigate_store as domain_frigate_store
+except ImportError:
+    domain_frigate_store = None
 try:  # DT04 R0.6a: the camera memory's sealing (needs PyNaCl — not in every venv)
     from kaare_core.frigate_user import sealing as frigate_sealing
 except ImportError:
@@ -62,6 +76,19 @@ try:  # P144-s24: the Frigate recordings guard below (same reason: not in the vo
     from adapters import frigate_adapter
 except ImportError:
     frigate_adapter = None
+try:  # N54: the users store (bcrypt — not in the voice venv)
+    from kaare_core.users import store as users_store
+except ImportError:
+    users_store = None
+
+# N54: test files that import kaare_api at module top run its init_users_db() during COLLECTION, before any fixture
+# (the live-state guard) is active — that connected to the house's users.db and touched state/users/. pytest imports
+# this conftest before any test module, so the users store points at a per-process temp folder from here on; tests
+# that need their own users.db still monkeypatch DB_PATH as before.
+if users_store is not None:
+    # kept alive for the whole process; Python removes the folder itself at exit (no stray temp folders per run)
+    _USERS_TMP = tempfile.TemporaryDirectory(prefix="ktsb-tests-users-")
+    users_store.DB_PATH = Path(_USERS_TMP.name) / "users" / "users.db"
 # The house's frigate.db path as shipped (read before any fixture repoints it) — for tests that check path rules.
 LIVE_FRIGATE_DB = frigate_store.DB_PATH if frigate_store is not None else None
 
@@ -81,6 +108,39 @@ def _private_enforcement_log(tmp_path, monkeypatch):
     monkeypatch.setattr(model_enforcement, "_ENFORCE_LOG", tmp_path / "enforcement.log")
 
 
+_TEST_RIDS = iter(range(10**9))
+
+
+@pytest.fixture(autouse=True)
+def _a_request_context(request):
+    """Every test runs as a request does in production (P120-u01): the one gate needs a context, and a test that is not
+    about access acts as a signed-in admin at home. A test about access enters its own context on top. Tests marked
+    `no_request_context` get none — they prove that a way in sets its own (s06 R11)."""
+    if access is None or request.node.get_closest_marker("no_request_context"):
+        yield
+        return
+    tok = access.enter(access.make(rid=f"rid-test-{next(_TEST_RIDS)}", user_id="test_user", network="local",
+                                   source="user", test_role="admin"))
+    yield
+    access.leave(tok)
+
+
+@pytest.fixture(autouse=True)
+def _a_household_with_frigate(request, tmp_path_factory, monkeypatch):
+    """Only for tests marked `frigate_household`: a household with Frigate's heavy modules (m4–m6) on. Those tests were
+    green only while the code read the author's own config; every other test keeps the shipped default (modules off).
+    The settings are the template with the three modules on. A test that sets its own CONFIG_PATH still wins."""
+    if frigate_settings is None or request.node.get_closest_marker("frigate_household") is None:
+        return
+    text = (ktsb_root() / "configs_default" / "frigate_user.yaml").read_text(encoding="utf-8")
+    for m in ("m4", "m5", "m6"):
+        assert f'{m}: "off"' in text, f"the template's modules.{m} changed — update this fixture"
+        text = text.replace(f'{m}: "off"', f'{m}: "on"')
+    path = tmp_path_factory.mktemp("frigate_household") / "frigate_user.yaml"  # not in the test's own tmp_path
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(frigate_settings, "CONFIG_PATH", path)
+
+
 @pytest.fixture(autouse=True)
 def _enforcer_default_modes(monkeypatch):
     """Tests see every detector in its own default mode — not the modes set in the live GUI (P142)."""
@@ -90,14 +150,15 @@ def _enforcer_default_modes(monkeypatch):
 # ── no test writes under the live logs/ (P144-s14) ──────────────────────────────
 # 2026-10-27 a test run wrote fake «disk on fire» errors and five «standard admin created» lines into the live
 # logs/night_sequence.log: the night sequence attached its FileHandler on import. Argus and humans read those logs.
-LIVE_LOGS = Path("/kaare/logs").resolve()
+LIVE_LOGS = tuple({(r / "logs").resolve() for r in (Path("/kaare"), ktsb_root())})  # the install, and the tree under test
 
 
 def _is_live_log(file) -> bool:
     if isinstance(file, int):
         return False
     try:
-        return Path(os.fsdecode(file)).resolve().is_relative_to(LIVE_LOGS)
+        p = Path(os.fsdecode(file)).resolve()
+        return any(p.is_relative_to(d) for d in LIVE_LOGS)
     except (TypeError, ValueError, OSError):
         return False
 
@@ -138,7 +199,7 @@ def _no_live_log_writes(monkeypatch):
 # ── no test opens a database or writes a file under the house's state/ (DT04, 2026-11-16) ───────────────────────────
 # A test that opened the live frigate.db left -wal/-shm owned by the test user: kaare.service could no longer write the
 # camera memory (866 «readonly database» lines). Same shape as the live-log guard above, for state/.
-LIVE_STATE = Path("/kaare/state").resolve()
+LIVE_STATE = tuple({(r / "state").resolve() for r in (Path("/kaare"), ktsb_root())})  # the install, and the tree under test
 
 
 def _is_live_state(path) -> bool:
@@ -148,7 +209,10 @@ def _is_live_state(path) -> bool:
         text = os.fsdecode(path)
         if text.startswith("file:"):
             text = text[5:].split("?", 1)[0]
-        return bool(text) and text != ":memory:" and Path(text).resolve().is_relative_to(LIVE_STATE)
+        if not text or text == ":memory:":
+            return False
+        p = Path(text).resolve()
+        return any(p.is_relative_to(d) for d in LIVE_STATE)
     except (TypeError, ValueError, OSError):
         return False
 
@@ -246,7 +310,7 @@ def _no_live_stm_autosave(monkeypatch, tmp_path):
     real = ShortTermMemory.configure_autosave
 
     def redirected(self, path, min_interval=5.0):
-        if str(path).startswith("/kaare/state/"):
+        if _is_live_state(path):
             path = str(tmp_path / "stm_users" / Path(path).name)
         return real(self, path, min_interval)
 
@@ -350,6 +414,8 @@ def _no_live_frigate_db(tmp_path, monkeypatch):
     if frigate_store is not None:
         monkeypatch.setattr(frigate_store, "DB_PATH", tmp_path / "frigate_default" / "frigate.db")
         frigate_store.reset_for_tests()
+    if domain_frigate_store is not None:  # DT05-s02: the kept event snapshots too — never the house's folder
+        monkeypatch.setattr(domain_frigate_store, "SNAPSHOT_DIR", tmp_path / "frigate_snapshots_default")
 
 
 _TEST_SEAL_KEY = bytes(range(32))

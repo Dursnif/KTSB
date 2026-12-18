@@ -5,6 +5,7 @@ import logging
 import os
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -12,19 +13,21 @@ import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import re
 
-from kaare_core import rooms
+from kaare_core import access, rooms
 from kaare_core.config import get_service as _svc
+from kaare_core.config import reload_config
 from kaare_core.ha import action_truth as truth
+from kaare_core.paths import ktsb_root
 from kaare_core.service_auth import is_service_request, service_headers
 
 # ---------------- Config ----------------
-ENV_PATH = "/kaare/configs/kare_ha.env"
-ALIASES_PATH = "/kaare/configs/aliases.yaml"
-SETTINGS_PATH = "/kaare/configs/settings.yaml"
-TOKEN_PATH = "/kaare/configs/ha_token.env"
+ENV_PATH = f"{ktsb_root()}/configs/kare_ha.env"
+ALIASES_PATH = f"{ktsb_root()}/configs/aliases.yaml"
+SETTINGS_PATH = f"{ktsb_root()}/configs/settings.yaml"
+TOKEN_PATH = f"{ktsb_root()}/configs/ha_token.env"
 
 
 def load_env(path: str) -> dict[str, str]:
@@ -105,7 +108,7 @@ SLOW_SERVICE_WAIT_S = 20.0
 ALIASES = load_aliases(ALIASES_PATH)
 
 # --------------- Logging ----------------
-LOG_DIR = "/kaare/logs"
+LOG_DIR = f"{ktsb_root()}/logs"
 os.makedirs(LOG_DIR, exist_ok=True)
 
 
@@ -446,6 +449,29 @@ def _require_service(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Service token required.")
 
 
+def _caller(request: Request) -> access.ToolContext:
+    """The caller's context (P120-u01 E5: the gateway is the second wall). Read only behind `_require_service`, so the
+    X-KTSB-* headers count only together with the service token; no context = the strictest one."""
+    return access.from_headers(request.headers)
+
+
+def _gated(payload: dict[str, Any], ctx: access.ToolContext) -> dict[str, Any]:
+    """Every HA write of the gateway passes here: the one decision (kaare_core.access) on the caller's context, then
+    HA. A refusal never reaches HA and comes back as a reply with plain words, not an error (E9, D5)."""
+    d = access.decide(
+        access.HA_WRITE, {"action": payload.get("action"), "entity_id": payload.get("entity_id")}, ctx=ctx
+    )
+    if not d:
+        log_json(event="refused", rid=payload.get("request_id"), step=d.step, user=ctx.user_id)
+        return {"status": "refused", "outcome": "refused", "step": d.step, "text": d.text}
+    return execute_ha_command(payload)
+
+
+def _rid(body_rid: str | None, ctx: access.ToolContext) -> str:
+    """One RID through the whole turn: the caller's, else the context's; a new one only when neither has one."""
+    return body_rid or ctx.rid or f"rid-{int(time.time() * 1000)}"
+
+
 @app.get("/")
 def root():
     return {"status": "ok", "service": "kaare-ha-gateway"}
@@ -458,6 +484,10 @@ def gateway_reload(_s: None = Depends(_require_service)):
     global KARE_LOG_URL, KARE_HA_TIMEOUT, ALLOWED_ACTIONS, OFFERED_ACTIONS
     reloaded = []
     errors = []
+    try:  # DT05 fix: the address/verify_seconds come through get_service — its cache first (else the start's values)
+        reloaded.append(f"config ({', '.join(reload_config())})")
+    except Exception as e:
+        errors.append(f"config: {e}")
     try:
         env = load_env(ENV_PATH)
         KARE_LOG_URL = env.get("KARE_LOG_URL", "").rstrip("/") or "http://kaare-api:8000"
@@ -548,8 +578,9 @@ def ha_exists(b: ExistsBody, _s: None = Depends(_require_service)):
 
 
 @app.post("/api/ha_apply")
-def ha_apply(b: ApplyBody, _s: None = Depends(_require_service)):
-    rid = b.request_id or f"rid-{int(time.time() * 1000)}"
+def ha_apply(b: ApplyBody, request: Request, _s: None = Depends(_require_service)):
+    ctx = _caller(request)
+    rid = _rid(b.request_id, ctx)
     action = b.action.strip()
     if not truth.allowed(action, ALLOWED_ACTIONS, OFFERED_ACTIONS):
         post_ha_log(
@@ -572,7 +603,7 @@ def ha_apply(b: ApplyBody, _s: None = Depends(_require_service)):
             "params": b.params or {},
         }
     )
-    resp = execute_ha_command(payload)
+    resp = _gated(payload, ctx)
     out = {
         "status": resp.get("status", "ok"),
         "outcome": resp.get("outcome", ""),
@@ -724,8 +755,9 @@ def parse_prompt(prompt: str) -> dict[str, Any]:
 
 
 @app.post("/api/exec_intent")
-def exec_intent(b: IntentBody, _s: None = Depends(_require_service)):
-    rid = b.request_id or f"rid-{int(time.time() * 1000)}"
+def exec_intent(b: IntentBody, request: Request, _s: None = Depends(_require_service)):
+    ctx = _caller(request)
+    rid = _rid(b.request_id, ctx)
     hint_used = bool(b.intent or b.slots)
 
     action = None
@@ -826,13 +858,14 @@ def exec_intent(b: IntentBody, _s: None = Depends(_require_service)):
         }
 
     # 7) Kjør kommando
-    resp = execute_ha_command(
+    resp = _gated(
         {
             "request_id": rid,
             "action": action,
             "entity_id": entity_id,
             "params": params,
-        }
+        },
+        ctx,
     )
 
     out = {
@@ -859,21 +892,23 @@ def exec_intent(b: IntentBody, _s: None = Depends(_require_service)):
 
 
 @app.post("/api/nl_apply")
-def nl_apply(b: NLBody, _s: None = Depends(_require_service)):
-    rid = b.request_id or f"rid-{int(time.time() * 1000)}"
+def nl_apply(b: NLBody, request: Request, _s: None = Depends(_require_service)):
+    ctx = _caller(request)
+    rid = _rid(b.request_id, ctx)
     parsed = parse_prompt(b.prompt)
     post_ha_log({"event": "nl_parse", "rid": rid, "prompt": b.prompt, "parsed": parsed})
     if not parsed.get("action") or not parsed.get("entity_id"):
         return {"status": "parse_failed", "request_id": rid, "parsed": parsed}
     if b.dry_run:
         return {"status": "parsed", "request_id": rid, "parsed": parsed}
-    resp = execute_ha_command(
+    resp = _gated(
         {
             "request_id": rid,
             "action": parsed["action"],
             "entity_id": parsed["entity_id"],
             "params": parsed.get("params", {}),
-        }
+        },
+        ctx,
     )
     out = {"status": resp.get("status", "ok"), "request_id": rid, "details": resp, "parsed": parsed}
     post_ha_log(

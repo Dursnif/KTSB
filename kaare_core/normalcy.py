@@ -24,18 +24,18 @@ import json
 import logging
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import yaml
 
 from kaare_core import log_buffer
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import rawlog
 
 logger = logging.getLogger("normalcy")
 
-_BASELINE_PATH = Path("/kaare/state/normalcy_baseline.json")
-_CORRECTIONS_PATH = Path("/kaare/state/normalcy_corrections.json")
-_SERVICES_PATH = Path("/kaare/configs/services.yaml")
+_BASELINE_PATH = ktsb_root() / "state/normalcy_baseline.json"
+_CORRECTIONS_PATH = ktsb_root() / "state/normalcy_corrections.json"
+_SERVICES_PATH = ktsb_root() / "configs/services.yaml"
 _WINDOW_DAYS = rawlog.MIN_KEEP_DAYS["frigate_mqtt"]  # rolling window (28 days); the raw archive keeps at least this
 MIN_TRUST_DAYS = 14  # deviation_score not used in alert routing below this; «unusual» gate in P144-s06e
 _ANOMALY_CHUNK = 10_000_000  # read last 10 MB for get_recent_anomalies (7+ days)

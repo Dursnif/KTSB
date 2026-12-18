@@ -101,6 +101,9 @@ OPEN = {
         "/api/inner-voices/context",
     ): "Jing/Jang camera context (J21b) — checks the same shared token (hmac) in the header, fails closed",
     ("kaare_core/routers/router_users.py", "POST", "/auth/login"): "login itself (rate-limited)",
+    ("kaare_core/routers/router_users.py", "GET", "/auth/first_login"): (
+        "P120-u01 E7: one bit — must the first admin still choose a PIN (the login page's hint); no user data"
+    ),
     (
         "kaare_core/routers/router_users.py",
         "POST",
@@ -170,6 +173,8 @@ def test_removed_routes_stay_removed():
         ("POST", "/api/intent_to_ha"),
         ("POST", "/api/memory/add"),
         ("POST", "/api/memory/query"),
+        ("GET", "/api/memory/recent"),
+        ("GET", "/api/memory/search"),
         ("POST", "/api/argus_delta"),
         ("POST", "/command"),
         ("POST", "/push-aliases"),

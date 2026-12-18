@@ -14,7 +14,6 @@ location:
   lon: 0.0
   timezone: "Europe/Berlin"
 
-ha_token_file: "/kaare/configs/ha_token.env"
 ha_url: ""
 log_level: "INFO"
 
@@ -28,8 +27,7 @@ stm:
   context_last_dialog_turns: 30
   context_last_actions: 10
   context_last_state_keys: 24
-  snapshot_path: "/kaare/state/stm_snapshot.json"
-  history_dir: "/kaare/state/stm_history"
+  # history_dir: <folder>  — default: state/stm_history in the KTSB folder
   snapshot_interval_seconds: 300
   # P105 Phase 6: tell the model the replayed turns are old when the previous message is at least
   # this many hours back
@@ -39,7 +37,7 @@ semantic_memory:
   fallback_max_entries: 500
   trim_margin: 50
 think_cache:
-  path: "/kaare/state/think_cache.jsonl"
+  # path: <file>  — default: state/think_cache.jsonl in the KTSB folder
   response_max_chars: 4000  # how much of each reply is kept next to the thinking (GUI: Logs and data)
 
 kare_reminders:
@@ -72,7 +70,7 @@ developer_tools: false
 # Defaults to the app root, which is a normal git working tree for a standard
 # `git clone`-based install. Override only if your install root isn't itself
 # git-tracked (e.g. a dev setup that syncs to a separate release repo).
-git_repo_path: /kaare
+# git_repo_path: <folder>
 
 # JWT token expiry in hours. Default 4 hours.
 token_expiry_hours: 4
@@ -81,7 +79,8 @@ token_expiry_hours: 4
 # name or address the browser used for the API — KTSB's own GUI (the default lives in code, so an older KTSB version
 # never reads a value it does not understand). Add exact origins for your own pages, e.g.:
 # cors_origins: ["same-host", "https://dashboard.example.com"]
-# ["*"] lets every website call the API from a browser in your home — not recommended. Restart the API after a change.
+# ["*"] lets every website call the API from a browser in your home — not recommended. The voice bridge (port 8011)
+# follows the same list. Restart the API and the voice bridge after a change.
 
 network:
   # Clients on these subnets count as «local» (home). The setup wizard suggests your own /24;
@@ -96,6 +95,9 @@ network:
     - "127.0.0.1"
     - "::1"
   api_docs: false   # /docs, /redoc, /openapi.json (developer use)
+  # Where KTSB cannot see where a connection comes from (Docker Desktop on Windows/Mac): not_home or home.
+  # The GUI shows this choice only on such machines (Settings → General). An upgraded install keeps «home».
+  unseen_sources: "not_home"
 
 weather:
   forecast_days: 2
@@ -143,6 +145,7 @@ storage_limits:
   observations_mb: 5       # per user: observations.md (the prompt still reads only the last 14 days)
   raw_ha_events_mb: 700    # raw HA events, one file per day in logs/raw/ha_events/; oldest whole days go first
   raw_frigate_mqtt_mb: 300  # raw Frigate events, logs/raw/frigate_mqtt/; at least 28 days kept (normalcy baseline)
+  logs_mb: 2048            # the ordinary logs in logs/ together (not audit.log); oldest lines first
 # How often buffered logs are written to disk, in seconds (0 = every line at once, max 30).
 # GUI: Settings → Logs/Storage → Logs and data (Expert). P131.
 logging:
@@ -195,7 +198,7 @@ notifications:
   quiet_hours_end: 7
 
 voice_enrollment:
-  dir: "/kaare/state/users"
+  # dir: <folder>  — default: state/users in the KTSB folder
   identification_threshold: 0.75
 
 websearch:
@@ -240,7 +243,7 @@ dev_slot:
   topics_per_meeting: 3
   max_user_traces: 20
   round_cap_per_topic: 4
-models_dir: /kaare/models
+# models_dir: <folder>  — default: models in the KTSB folder (GUI: Settings → LLM/Model → Model storage)
 # Maintenance → «Include test versions» (Expert): also offer release candidates (rc) in the in-app updater. Off = only
 # final releases (DT04 R0.7). Read by the updater container itself.
 updates:

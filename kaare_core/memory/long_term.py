@@ -18,16 +18,16 @@ import logging
 import re
 import sqlite3
 from datetime import UTC, datetime
-from pathlib import Path
 
 from kaare_core import receipts
 from kaare_core.crypto import decrypt_text, encrypt_text
+from kaare_core.paths import ktsb_root
 from kaare_core.session_keys import get_session_key_sync, resolve_key_sync
 from kaare_core.storage import sqlite_files
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path("/kaare/state/memory/interactions.db")
+DB_PATH = ktsb_root() / "state/memory/interactions.db"
 
 USER_GLOBAL = "global"
 

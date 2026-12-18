@@ -10,24 +10,27 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[1]  # this script runs without kaare_core on the path
 
 result = subprocess.run(
     [
         sys.executable,
         "-m",
         "pytest",
-        "/kaare/tests",
+        f"{_ROOT}/tests",
         "-v",
         "--tb=line",
         "--no-header",
         "-p",
         "no:warnings",
-        "--confcutdir=/kaare/tests",
+        f"--confcutdir={_ROOT}/tests",
     ],
     capture_output=True,
     text=True,
     timeout=120,
-    env={"PYTHONPATH": "/kaare", "HOME": "/root", "PATH": "/usr/bin:/bin"},
+    env={"PYTHONPATH": str(_ROOT), "HOME": "/root", "PATH": "/usr/bin:/bin"},
 )
 
 output = result.stdout + result.stderr

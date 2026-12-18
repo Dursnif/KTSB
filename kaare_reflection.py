@@ -35,6 +35,8 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from kaare_core.llm_url import vllm_url
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 
 
@@ -49,12 +51,12 @@ def _bootstrap_env(path: str) -> None:
         pass
 
 
-_bootstrap_env("/kaare/configs/kare_llm.env")
+_bootstrap_env(f"{ktsb_root()}/configs/kare_llm.env")
 
 import httpx
 import yaml
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from adapters.llm_adapter import (
     _build_role_age_block,
     call_llm_chat,
@@ -100,7 +102,7 @@ logging.basicConfig(
 log = logging.getLogger("reflection")
 
 # ── Configuration ─────────────────────────────────────────────────────────────
-REFLECTIONS_BASE = Path("/kaare/state/memory/reflections")
+REFLECTIONS_BASE = ktsb_root() / "state/memory/reflections"
 
 USER_ID = os.getenv("REFLECTION_USER_ID", "admin")  # set by runner or env
 _active_user_id = USER_ID  # updated by main() — used by tool functions
@@ -110,7 +112,7 @@ _mk_base = _llm("miss_kare")["base_url"]
 _KARE_PROVIDER = _llm("default").get("provider", "ollama")
 
 _kare_chat_path = "/v1/chat/completions" if _KARE_PROVIDER == "vllm" else "/api/chat"
-KARE_URL = _proxy_base + _kare_chat_path
+KARE_URL = vllm_url(_proxy_base, _kare_chat_path) if _KARE_PROVIDER == "vllm" else _proxy_base + _kare_chat_path  # DT05
 KARE_MODEL = _cfg_model("kare")
 LEDER_URL = KARE_URL
 LEDER_MODEL = _cfg_model("kare")
@@ -126,9 +128,9 @@ MISS_KARE_TIMEOUT = int(_llm("miss_kare")["timeout"])
 KARE_WINDOW = 8
 MISS_KARE_WINDOW = 6
 
-_SETTINGS_PATH_R = Path("/kaare/configs/settings.yaml")
-_LEDER_PRESET_DIR_R = Path("/kaare/configs/meeting_leder")
-_LEDER_CUSTOM_PATH_R = Path("/kaare/configs/meeting_leder/reflection_egendefinert.md")
+_SETTINGS_PATH_R = ktsb_root() / "configs/settings.yaml"
+_LEDER_PRESET_DIR_R = ktsb_root() / "configs/meeting_leder"
+_LEDER_CUSTOM_PATH_R = ktsb_root() / "configs/meeting_leder/reflection_egendefinert.md"
 _VALID_LEDER_PRESETS_R = ("standard", "analytisk", "utfordrende", "egendefinert")
 
 # Sentinel prefix prepended to all _ask_leder() error returns.
@@ -168,7 +170,7 @@ _KARE_NUM_CTX = _llm("default")["options"].get("num_ctx", 8192)
 
 def _load_miss_kare_portrait(user_id: str) -> str:
     """Load Miss Kåre's accumulated observations about this user (portrait file)."""
-    path = Path(f"/kaare/state/users/{user_id}/miss_kare_portrait.md")
+    path = Path(f"{ktsb_root()}/state/users/{user_id}/miss_kare_portrait.md")
     return read_user_text_file(path, user_id, allow_system_key=True).strip()[:3000]
 
 
@@ -192,7 +194,7 @@ def _get_admin_comment_r() -> str:
     written) — clearing the file after read prevents it from being re-injected into
     every meeting indefinitely.
     """
-    comments_dir = Path("/kaare/state/meeting_comments/reflection")
+    comments_dir = ktsb_root() / "state/meeting_comments/reflection"
     try:
         files = sorted(
             [f for f in comments_dir.glob("*.txt") if f.is_file()],
@@ -244,8 +246,8 @@ def _trim(messages: list[dict], window: int) -> list[dict]:
     return system + rest[-window:]
 
 
-KARE_CORE = _load("/kaare/configs/personality_core.md")
-KARE_BEHAVIOR = _load("/kaare/configs/personality_behavior.md")
+KARE_CORE = _load(f"{ktsb_root()}/configs/personality_core.md")
+KARE_BEHAVIOR = _load(f"{ktsb_root()}/configs/personality_behavior.md")
 
 
 # ── User context ──────────────────────────────────────────────────────────────
@@ -264,7 +266,7 @@ def _get_recent_interactions(
     """
     lang = lang or _get_kare_language_r()
     try:
-        conn = sqlite_files.connect("/kaare/state/memory/interactions.db")
+        conn = sqlite_files.connect(f"{ktsb_root()}/state/memory/interactions.db")
         if user_id:
             cur = conn.execute(
                 "SELECT narrative, topics FROM episodes WHERE user_id=? AND status = 'ok' "
@@ -565,7 +567,7 @@ def _get_user_comment(user_id: str, lang: str = "nb") -> str:
     written) — clearing the file after read prevents it from being re-injected into
     every meeting indefinitely.
     """
-    comments_dir = Path("/kaare/state/meeting_comments/reflection") / user_id
+    comments_dir = ktsb_root() / "state/meeting_comments/reflection" / user_id
     try:
         files = sorted(comments_dir.glob("*.txt"), reverse=True)
         for f in files:
@@ -580,7 +582,7 @@ def _get_user_comment(user_id: str, lang: str = "nb") -> str:
 
 def _get_user_topic(user_id: str) -> str:
     """Return and clear the user's topic suggestion for this meeting."""
-    p = Path("/kaare/state/meeting_topics_user") / f"{user_id}.txt"
+    p = ktsb_root() / "state/meeting_topics_user" / f"{user_id}.txt"
     try:
         if p.exists():
             text = p.read_text(encoding="utf-8").strip()
@@ -1092,7 +1094,7 @@ async def main(user_id: str | None = None) -> None:
     )
 
     # Read admin topic (clear after use — only first user gets it)
-    _topics_file = Path("/kaare/state/meeting_topics.json")
+    _topics_file = ktsb_root() / "state/meeting_topics.json"
     _admin_topic = ""
     try:
         _topics = json.loads(_topics_file.read_text(encoding="utf-8"))
@@ -1411,7 +1413,7 @@ async def main(user_id: str | None = None) -> None:
 
 
 if __name__ == "__main__":
-    _lock = Path("/kaare/state/meeting_active.lock")
+    _lock = ktsb_root() / "state/meeting_active.lock"
     _lock.touch()
     try:
         asyncio.run(main())

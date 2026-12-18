@@ -16,14 +16,14 @@ import asyncio
 import json
 import logging
 from datetime import UTC, datetime
-from pathlib import Path
 
 from kaare_core.config import get_service
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import rawlog
 
 logger = logging.getLogger("ha_context_task")
 
-_HA_CONTEXT_PATH = Path("/kaare/state/ha_context.json")
+_HA_CONTEXT_PATH = ktsb_root() / "state/ha_context.json"
 _POLL_INTERVAL = 2.0  # seconds between file checks
 _SEED_BYTES = 200_000  # bytes to read on startup for state reconstruction
 _AUTO_MAX = 5  # max recent automations to keep

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { apiSystemStatus, apiListUsers, apiSystemOverview, apiGetOnboardingStatus } from "../../services/api";
+import { apiSystemStatus, apiListUsers, apiSystemOverview, apiGetOnboardingStatus, apiGetNetwork, apiPutNetwork } from "../../services/api";
 import type { KaareUser, ServiceStatus, ModelStatus, OnboardingStatus } from "../../services/api";
 
 function lastSeenLabel(lastSeen: string | null, nowLabel: string): string {
@@ -105,6 +105,47 @@ function ModelGrid({ items }: { items: ModelStatus[] }) {
   );
 }
 
+// P120-u01 E6: an upgraded install treats connections whose source KTSB cannot see as home (as before). The admin is told
+// once, in the same banner style as the onboarding one; choosing (Settings → General) or closing makes it go away.
+function UnseenNetworkBanner({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  return (
+    <div style={{
+      background: "#2a2000",
+      border: "1px solid #7a5c00",
+      borderRadius: 10,
+      padding: "14px 20px",
+      marginBottom: 24,
+      display: "flex",
+      alignItems: "flex-start",
+      gap: 16,
+    }}>
+      <span style={{ fontSize: 20, marginTop: 2 }}>⚠️</span>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <p style={{ color: "#ffd166", fontWeight: 600, fontSize: 14, margin: "0 0 4px" }}>
+          {t("dashboard.net_unseen.title")}
+        </p>
+        <p style={{ color: "#a89060", fontSize: 13, margin: "0 0 8px" }}>{t("dashboard.net_unseen.body")}</p>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" as const }}>
+          <button
+            onClick={() => navigate("/admin/settings")}
+            style={{ background: "#7a5c00", color: "#ffd166", border: "none", borderRadius: 6, padding: "6px 14px", fontSize: 13, cursor: "pointer", fontWeight: 500 }}
+          >
+            {t("dashboard.net_unseen.choose")}
+          </button>
+          <button
+            onClick={onClose}
+            style={{ background: "transparent", color: "#a89060", border: "1px solid #7a5c00", borderRadius: 6, padding: "6px 14px", fontSize: 13, cursor: "pointer" }}
+          >
+            {t("dashboard.net_unseen.close")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function OnboardingBanner({ status }: { status: OnboardingStatus }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -165,6 +206,7 @@ export default function Dashboard() {
   const [services,    setServices]    = useState<ServiceStatus[]>([]);
   const [models,      setModels]      = useState<ModelStatus[]>([]);
   const [onboarding,  setOnboarding]  = useState<OnboardingStatus | null>(null);
+  const [unseenCard,  setUnseenCard]  = useState(false);
   const [isChecking,  setIsChecking]  = useState(false);
   const [isDone,      setIsDone]      = useState(false);
   const [lastChecked, setLastChecked] = useState<Date | null>(null);
@@ -197,6 +239,7 @@ export default function Dashboard() {
     refreshUsers();
     refreshOverview();
     apiGetOnboardingStatus().then(setOnboarding).catch(() => {});
+    apiGetNetwork().then(n => setUnseenCard(n.unseen_seen && n.unseen_sources === "home" && !n.unseen_ack)).catch(() => {});
     const id1 = setInterval(refreshUsers,    30_000);
     const id2 = setInterval(refreshOverview, 30_000);
     return () => { clearInterval(id1); clearInterval(id2); };
@@ -213,6 +256,9 @@ export default function Dashboard() {
       <h1 style={S.h1}>{t("dashboard.title")}</h1>
 
       {onboarding && !onboarding.complete && <OnboardingBanner status={onboarding} />}
+      {unseenCard && (
+        <UnseenNetworkBanner onClose={() => { setUnseenCard(false); apiPutNetwork({ unseen_ack: true }).catch(() => {}); }} />
+      )}
 
       {/* Stat cards */}
       <div style={S.grid3}>

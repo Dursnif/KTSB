@@ -27,12 +27,13 @@ from typing import Any
 import httpx
 
 from kaare_core import log_buffer
+from kaare_core.paths import ktsb_root
 from kaare_core.voice import channels
 
 log = logging.getLogger(__name__)
 
-PAIR_DIR = Path("/kaare/state/tv_pairing")
-ACTION_LOG = Path("/kaare/logs/tv_actions.log")
+PAIR_DIR = ktsb_root() / "state/tv_pairing"
+ACTION_LOG = ktsb_root() / "logs/tv_actions.log"
 ORIGIN_REQUESTED = "requested"
 ORIGIN_INTUITIVE = "intuitive"  # reserved (D3/I40) — nothing sets it yet
 ACTIONS = ("status", "power_on", "power_off", "volume_up", "volume_down", "mute", "key", "app")

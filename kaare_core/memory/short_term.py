@@ -30,6 +30,7 @@ from typing import Any
 
 from kaare_core.config import now_local
 from kaare_core.crypto import seal, unseal
+from kaare_core.paths import ktsb_root
 from kaare_core.session_keys import resolve_key_sync
 from kaare_core.tools.i18n import t as _t_i18n
 from kaare_core.users.store import get_public_key_b64
@@ -783,7 +784,7 @@ class STMRegistry:
         with self._lock:
             if user_id not in self._users:
                 stm = ShortTermMemory(user_id=user_id, **self._kwargs)
-                stm.configure_autosave(f"/kaare/state/stm_users/{user_id}.json")
+                stm.configure_autosave(f"{ktsb_root()}/state/stm_users/{user_id}.json")
                 self._users[user_id] = stm
             return self._users[user_id]
 

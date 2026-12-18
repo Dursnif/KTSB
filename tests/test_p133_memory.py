@@ -526,6 +526,21 @@ def test_read_without_filter_is_an_index_of_all(tmp_lists):
     assert "lang tekst lang tekst lang tekst" in full
 
 
+@pytest.mark.parametrize(
+    "ids",
+    [
+        '["n3", "n7"]',  # the live form: the model's array arrives as a JSON string (every live read since 2026-10-09)
+        "n3, n7",
+        "n3 n7",
+        "['n3', 'n7']",
+    ],
+)
+def test_read_by_note_ids_accepts_string_forms(tmp_lists, ids):
+    _write_notes(tmp_lists, [{"id": f"n{i}", "tekst": f"notat {i}", "dato": "2026-11-29"} for i in range(10)])
+    full = _note({"action": "read", "list_name": "kare", "note_ids": ids})
+    assert "[n3]" in full and "[n7]" in full and "[n4]" not in full
+
+
 def test_full_read_is_capped(tmp_lists):
     _write_notes(
         tmp_lists,

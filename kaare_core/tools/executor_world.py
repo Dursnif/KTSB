@@ -1,6 +1,6 @@
 import json as _json
 
-from kaare_core import receipts
+from kaare_core import receipts, turn_lang
 from kaare_core.memory import knowledge_store as ks
 from kaare_core.tools.i18n import get_lang, t
 
@@ -157,7 +157,7 @@ def _delete_from_world(fragment: str, lang: str = "nb") -> str:
         return t("world_fragment_not_found", lang, fragment=fragment)
     for row in matches:
         ks.retire_fact(row["id"])
-    return t("world_lines_deleted", lang, count=len(matches)) + receipts.change("world_removed", ref=receipts.fragment_ref("world", fragment, len(matches)), action="deleted", where=t("rcpt_world_where", lang), lang=lang)
+    return t("world_lines_deleted", lang, count=len(matches)) + receipts.change("world_removed", ref=receipts.fragment_ref("world", fragment, len(matches)), action="retired", where=t("rcpt_world_where", lang), lang=lang)
 
 
 def _edit_world(fragment: str, new_text: str, lang: str = "nb") -> str:
@@ -174,7 +174,7 @@ def _edit_world(fragment: str, new_text: str, lang: str = "nb") -> str:
 
 
 async def dispatch(name: str, arguments: dict) -> str:
-    lang = get_lang(arguments.get("_user_id", "global"))
+    lang = turn_lang.of_args(arguments, get_lang)
 
     if name in ("world", "verden"):
         action = arguments.get("action", "")

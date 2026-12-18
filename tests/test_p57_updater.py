@@ -272,6 +272,7 @@ def test_requests_without_the_token_are_refused(upd):
 
 
 def test_update_command_validates_and_never_takes_an_image(upd, monkeypatch):
+    monkeypatch.setattr(upd, "install_problem", lambda: "")  # DT05: update now checks the install first
     started = []
     monkeypatch.setattr(upd, "_start_job", lambda fn, *a: started.append(a) or True)
     assert upd.handle({"cmd": "update", "token": TOKEN, "version": "ghcr.io/evil/x:1"})["error"] == "invalid version"

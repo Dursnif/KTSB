@@ -53,10 +53,13 @@ services:
     image: searxng/searxng:2026.10.23-629368e40   # pinned (P145)
     restart: unless-stopped
     # not published: only kaare-api talks to it
+    # empty SEARXNG_SECRET → ktsb_secret.sh makes a random one once (state/searxng/secret); a set value always wins
+    entrypoint: ["/bin/sh", "/etc/searxng/ktsb_secret.sh"]
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:-}
     volumes:
       - ./docker/searxng:/etc/searxng:ro
+      - ./state/searxng:/var/lib/ktsb-searxng
 
   # ── Main API image (all kaare-* services use the same image) ─────────────────
 

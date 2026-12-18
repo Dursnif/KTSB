@@ -17,10 +17,12 @@ frigate.db on demand (no background job).
 
 from __future__ import annotations
 
+import bisect
 import logging
 import time
 
 from kaare_core import receipts, weights
+from kaare_core.domain import frigate_store
 from kaare_core.frigate_user import query, settings, store
 from kaare_core.tools.i18n import t
 from kaare_core.users import store as user_store
@@ -81,9 +83,99 @@ def _faceless(ev: store.FrigateUserEvent) -> bool:
     return ev.label == "person" and ev.person_kind == "unknown" and not any(ref for _, ref in _votes(ev))
 
 
-def _askable(ev: store.FrigateUserEvent, mine: set[str], channel: str) -> bool:
+# ── N54: never ask about an event where code sees more than one person (owner decision 2026-12-01) ─────────────────────────
+# «More than one» from stored data only: another person event on the SAME camera seen at the same moment — a box
+# point (Frigate's box track, J19) within TOGETHER_S of one of this event's — or, when either event has no boxes,
+# [start, end] windows that overlap by more than Frigate's end-time linger (end_time runs 6–8 s past the last sighting,
+# P144-s25: a hand-over at a door is not two people); or two or more faces on the snapshot (`check["snapshot"]`, kept
+# by the pipe from Frigate's data.attributes). Measured on a frigate.db copy 2026-12-01: of 246 overlapping same-camera
+# person pairs, 150 overlapped ≤ 6 s with no box points together (linger), 86 had box points within 1 s.
+TOGETHER_S = 1.0
+FRIGATE_LINGER_S = 6.0
+NEIGHBOUR_S = 3600  # how long before an event another one may have started and still overlap it
+
+
+def _end(ev: store.FrigateUserEvent) -> float:
+    return ev.end_ts if ev.end_ts is not None else ev.start_ts
+
+
+def _box_times(ev: store.FrigateUserEvent) -> list[float]:
+    out = []
+    for pt in ev.boxes or []:
+        try:
+            out.append(float(pt[0]))
+        except (TypeError, ValueError, IndexError):
+            continue
+    return sorted(out)
+
+
+def _seen_together(a: store.FrigateUserEvent, b: store.FrigateUserEvent) -> bool:
+    ta, tb = _box_times(a), _box_times(b)
+    if ta and tb:
+        for t in ta:
+            i = bisect.bisect_left(tb, t - TOGETHER_S)
+            if i < len(tb) and tb[i] <= t + TOGETHER_S:
+                return True
+        return False
+    return min(_end(a), _end(b)) - max(a.start_ts, b.start_ts) > FRIGATE_LINGER_S
+
+
+def snapshot_faces(ev: store.FrigateUserEvent) -> int:
+    try:
+        return int(((ev.check or {}).get("snapshot") or {}).get("faces") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _crowded_ids(evs: list[store.FrigateUserEvent]) -> set[str]:
+    """Every person event in `evs` that shares its moment with another person on the same camera, or whose snapshot
+    showed two or more faces."""
+    by_cam: dict[str, list[store.FrigateUserEvent]] = {}
+    out = set()
+    for ev in evs:
+        if ev.label != "person":
+            continue
+        if snapshot_faces(ev) >= 2:
+            out.add(ev.event_id)
+        by_cam.setdefault(ev.camera, []).append(ev)
+    for group in by_cam.values():
+        group.sort(key=lambda e: e.start_ts)
+        for i, a in enumerate(group):
+            for b in group[i + 1:]:
+                if b.start_ts > _end(a) + TOGETHER_S:
+                    break
+                if _seen_together(a, b):
+                    out.update((a.event_id, b.event_id))
+    return out
+
+
+def crowded(ev: store.FrigateUserEvent | None) -> bool:
+    """One event: does code see more than one person at its moment? Fails closed (a lookup error → crowded)."""
+    if ev is None or ev.label != "person":
+        return False
+    try:
+        near = store.events_between(ev.start_ts - NEIGHBOUR_S, _end(ev) + TOGETHER_S, camera=ev.camera)
+    except Exception as e:
+        logger.warning("[FRIGATE_Q] crowd check failed: %s", e)
+        return True
+    if all(o.event_id != ev.event_id for o in near):
+        near.append(ev)
+    return ev.event_id in _crowded_ids(near)
+
+
+def crowded_id(event_id: str) -> bool:
+    try:
+        return crowded(store.event_by_id(event_id))
+    except Exception as e:
+        logger.warning("[FRIGATE_Q] crowd check failed: %s", e)
+        return True
+
+
+def _askable(ev: store.FrigateUserEvent, mine: set[str], channel: str, crowd: set[str] | None = None) -> bool:
     """A sensor named this person on an uncertain event — or, in chat only (offered after «sist sett»), a person event
-    with no readable face, which the person may claim as themselves."""
+    with no readable face, which the person may claim as themselves. Never an event with more than one person (N54)."""
+    if (ev.event_id in crowd) if crowd is not None else crowded(ev):
+        return False
     if _uncertain(ev) and any(ref in mine for _, ref in _votes(ev) if ref):
         return True
     return channel == "chat" and _faceless(ev)
@@ -152,6 +244,16 @@ def queue_for(username: str, event_id: str) -> dict:
     return {"ok": True, "saved": weights.flush_ok()}  # N39: the receipt must know whether it was saved
 
 
+def _pictured() -> callable:
+    """DT05-s02: a question needs a picture to show — an event without a kept snapshot is never offered. Only while
+    snapshots are kept at all (`snapshots_max_mb` > 0): with 0 (keep none, a GUI choice) nothing is filtered."""
+    try:
+        keep = frigate_store.snapshots_max_mb() > 0
+    except Exception:
+        keep = False
+    return frigate_store.has_snapshot if keep else (lambda _event_id: True)
+
+
 def candidates(username: str, channel: str = "gui", now: float | None = None) -> list[dict]:
     """Open questions for this person, most useful first (fewest answers behind the sensors that named them, then
     newest), cut to the person's budget. [] when the Frigate user is off, the person opted out or is unknown."""
@@ -163,14 +265,19 @@ def candidates(username: str, channel: str = "gui", now: float | None = None) ->
     mine = _refs(user)
     now = time.time() if now is None else now
     try:
-        evs = store.events_between(now - WINDOW_DAYS * 86400, now)
+        near = store.events_between(now - WINDOW_DAYS * 86400 - NEIGHBOUR_S, now)
     except Exception as e:
         logger.warning("[FRIGATE_Q] events unavailable: %s", e)
         return []
+    crowd = _crowded_ids(near)  # N54
+    evs = [e for e in near if e.start_ts >= now - WINDOW_DAYS * 86400]
+    pictured = _pictured()
     out = []
     for ev in evs:
+        if ev.event_id in crowd or not pictured(ev.event_id):
+            continue
         asked = _kare_asked(ev.event_id, username)  # J9: Kåre queued it for this user
-        if not _uncertain(ev) and not (asked and _askable(ev, mine, "chat")):
+        if not _uncertain(ev) and not (asked and _askable(ev, mine, "chat", crowd)):
             continue
         votes = _votes(ev)
         named_me = [s for s, ref in votes if ref and ref in mine]
@@ -517,7 +624,7 @@ def answer_about(admin: str, member: str, event_id: str, channel: str = "chat") 
         ev = store.event_by_id(event_id)
     except Exception:
         ev = None
-    if not ev or ev.label != "person":
+    if not ev or ev.label != "person" or crowded(ev):  # N54: never about an event with more than one person
         return {"ok": False, "error": "not_a_question"}
     if _own_answered(event_id, member):
         return {"ok": False, "error": "own_answer"}
@@ -590,12 +697,14 @@ def admin_candidates(admin: str, now: float | None = None, limit: int = 10) -> l
         return []
     now = time.time() if now is None else now
     try:
-        evs = store.events_between(now - WINDOW_DAYS * 86400, now)
+        near = store.events_between(now - WINDOW_DAYS * 86400 - NEIGHBOUR_S, now)
     except Exception:
         return []
-    out = [{"event_id": e.event_id, "camera": e.camera, "ts": e.start_ts} for e in evs
-           if e.label == "person" and e.person_kind != "untracked" and not (e.check or {}).get("human")
-           and e.claim_status != "confirmed"]
+    crowd = _crowded_ids(near)  # N54
+    pictured = _pictured()  # DT05-s02
+    out = [{"event_id": e.event_id, "camera": e.camera, "ts": e.start_ts} for e in near
+           if e.start_ts >= now - WINDOW_DAYS * 86400 and e.event_id not in crowd and e.label == "person" and e.person_kind != "untracked" and not (e.check or {}).get("human")
+           and e.claim_status != "confirmed" and pictured(e.event_id)]
     return sorted(out, key=lambda q: -q["ts"])[:limit]
 
 

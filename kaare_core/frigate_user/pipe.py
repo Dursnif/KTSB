@@ -19,6 +19,7 @@ without settings keeps the pre-s12 behaviour. Same ticks, same meaning as the ol
 
 import asyncio
 import base64
+import contextvars
 import io
 import logging
 import time
@@ -59,6 +60,13 @@ _FETCH_TIMEOUT_S = 10
 _SNAPSHOT_RETRY_S = 2
 _RECORDING_RETRY_S = 12  # Frigate moves a finished recording segment out of its cache after ~10 s
 _RECORDING_HEIGHT = 480
+# DT05-s02: a recording hole at the event's middle → a few more moments INSIDE the event window (never minutes away —
+# a frame outside the window may show someone else). Seconds from the middle; clipped to [start, end].
+_RECORDING_NUDGE_S = 2.0
+# DT05-s02: why an event that wanted a picture got none — set by _finish, filled by the fetchers (no signature change).
+_picture_why: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "frigate_picture_why", default=None
+)
 # P144-s25 item 0 (stopgap until s22's crops): the L3 snapshot height. Full main-stream snapshots (2304–2560 px wide)
 # cost the 9B 3 100–3 800 prompt tokens / 11.8 s; 720 → 1 112 tokens / 4.1 s with persons unchanged (s25 log).
 L3_SNAPSHOT_HEIGHT = 720
@@ -231,6 +239,21 @@ def _cap_height(data: bytes, height: int = L3_SNAPSHOT_HEIGHT) -> bytes:
         return data
 
 
+def _fail_cause(e: BaseException) -> str:
+    """Why a Frigate fetch gave no picture: «404» (Frigate has none), «timeout», or «error» (anything else)."""
+    if isinstance(e, httpx.HTTPStatusError) and getattr(e.response, "status_code", None) == 404:
+        return "404"
+    if isinstance(e, (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException)):
+        return "timeout"
+    return "error"
+
+
+def _note_why(key: str, value) -> None:
+    why = _picture_why.get()
+    if why is not None:
+        why[key] = value
+
+
 async def _load_snapshot(event_id: str) -> bytes | None:
     """The event's snapshot, at most L3_SNAPSHOT_HEIGHT high (P144-s25 item 0): the local cache (frigate_store) if the
     responder already saved it — scaled down in code, it holds Frigate's full size — else Frigate at that height."""
@@ -250,6 +273,7 @@ async def _load_snapshot(event_id: str) -> bytes | None:
             if attempt == 0:
                 await asyncio.sleep(_SNAPSHOT_RETRY_S)  # Frigate may not have written it yet
             else:
+                _note_why("snapshot", _fail_cause(e))
                 log.info("[FRIGATE_USER] event %s: no snapshot (%s)", event_id, type(e).__name__)
     return None
 
@@ -264,10 +288,7 @@ _last_snapshot_cleanup = 0.0
 
 
 def _snapshot_cap_mb() -> int:
-    try:
-        return int((frigate_store.camera_config().get("storage") or {}).get("snapshots_max_mb", 500))
-    except (TypeError, ValueError):
-        return 500
+    return frigate_store.snapshots_max_mb()
 
 
 def _store_event_snapshot(event_id: str, data: bytes) -> bool:
@@ -292,12 +313,27 @@ def _store_event_snapshot(event_id: str, data: bytes) -> bool:
     return True
 
 
+def _snapshot_facts(data: dict) -> dict:
+    """N54: from Frigate's REST event `data` — `box` = this object's box on its snapshot (relative [x, y, w, h] of the
+    full frame; the kept snapshot is that frame scaled by height, never cropped) and `faces` = how many face attributes
+    Frigate found on it. Not a relative box → None (never a guess). Never raises."""
+    try:
+        box = stationary_gate._box(data)
+        attrs = (data or {}).get("attributes")
+        faces = sum(1 for x in attrs if isinstance(x, dict) and x.get("label") == "face") if isinstance(attrs, list) else 0
+        return {"box": [round(v, 4) for v in box] if box else None, "faces": faces}
+    except Exception:
+        return {"box": None, "faces": 0}
+
+
 async def _keep_event_snapshot(event_id: str, label: str, selected: bool, img_bytes: bytes | None, img_src: str | None,
                                has_snapshot) -> bool:
     """Keep the snapshot of a selected event: the bytes the pipe already has (a person), else one Frigate GET."""
     if not selected or not event_id or _snapshot_cap_mb() == 0:
         return False
-    data = img_bytes if img_src == "snapshot" else None
+    # DT05-s02: the frame the pipe already has — Frigate's snapshot OR the recording frame it analysed instead (a
+    # recording-only event had no picture at all: the question tile showed «Ingen bilde lagret»)
+    data = img_bytes if img_src in ("snapshot", "recording") else None
     if data is None and label != "person" and has_snapshot is not False:
         try:
             data = await asyncio.wait_for(frigate_adapter.fetch_event_snapshot(event_id, height=L3_SNAPSHOT_HEIGHT),
@@ -310,19 +346,56 @@ async def _keep_event_snapshot(event_id: str, label: str, selected: bool, img_by
     return await asyncio.to_thread(_store_event_snapshot, event_id, data)
 
 
-async def _recording_frame(camera: str, ts: float) -> bytes | None:
+def _window_moments(ts: float, window: tuple[float, float] | None) -> list[float]:
+    """ts first, then (DT05-s02) ts ∓ the nudge and the window's start and end — every moment inside the window."""
+    if not window:
+        return [ts]
+    lo, hi = min(window), max(window)
+    out: list[float] = []
+    for m in (ts, ts - _RECORDING_NUDGE_S, ts + _RECORDING_NUDGE_S, lo, hi):
+        m = min(max(m, lo), hi)
+        if all(abs(m - o) >= 0.5 for o in out):
+            out.append(m)
+    return out
+
+
+async def _recording_frame(camera: str, ts: float, window: tuple[float, float] | None = None) -> bytes | None:
     """A frame from Frigate's recordings at ts — the fallback when Frigate kept no snapshot (very short objects, s12).
-    The segment may still be in Frigate's cache right after the event ends, so one retry."""
-    for attempt in range(2):
+    The segment may still be in Frigate's cache right after the event ends, so one retry at ts. A hole at ts (Frigate
+    404) → the other moments inside `window` (DT05-s02), once each. The frame's real time goes to _picture_why."""
+    moments = _window_moments(ts, window)
+    cause = "error"
+    for i, m in enumerate([moments[0], *moments]):
         try:
-            return await asyncio.wait_for(
-                frigate_adapter.fetch_recording_snapshot(camera, ts, _RECORDING_HEIGHT), timeout=_FETCH_TIMEOUT_S)
+            data = await asyncio.wait_for(
+                frigate_adapter.fetch_recording_snapshot(camera, m, _RECORDING_HEIGHT), timeout=_FETCH_TIMEOUT_S)
+            _note_why("frame_ts", round(m, 3))
+            return data
         except Exception as e:
-            if attempt == 0:
+            cause = _fail_cause(e)
+            if i == 0:
                 await asyncio.sleep(_RECORDING_RETRY_S)
-            else:
-                log.info("[FRIGATE_USER] camera %s: no recording frame at %.1f (%s)", camera, ts, type(e).__name__)
+            elif i == 1 and cause != "404":
+                break  # a timeout/error is not a hole — no point asking other moments
+    log.info("[FRIGATE_USER] camera %s: no recording frame at %.1f (%s)", camera, ts, cause)
+    _note_why("recording", cause)
     return None
+
+
+def _no_picture_cause(why: dict) -> str:
+    """One word for why a wanted picture is missing: «recording_gap» (Frigate has no recording frame in the event
+    window), «event_404» (Frigate has no such event/snapshot and no recording was asked), «no_snapshot» (Frigate said
+    it kept none), «timeout» or «error». («unreadable» — bytes that are no image — is set by the caller.)"""
+    rec, snap = why.get("recording"), why.get("snapshot")
+    if rec == "404":
+        return "recording_gap"
+    if "timeout" in (rec, snap):
+        return "timeout"
+    if rec is None and snap == "404":
+        return "event_404"
+    if rec is None and snap == "none":
+        return "no_snapshot"
+    return "error"
 
 
 def _open_image(data: bytes | None) -> Image.Image | None:
@@ -667,13 +740,21 @@ async def _finish(a: _Arrival) -> dict:
     # The image (and with it L3) only for what drives, or for a face claim — a claimed name is checked before it may
     # be stored. No Frigate snapshot (very short objects) → a frame from the recording at the event's middle.
     img_bytes, img_src = None, None
-    if label == "person" and (selected or claim):
-        if event.get("has_snapshot") is not False:
-            img_bytes = await _load_snapshot(event_id)
-            img_src = "snapshot" if img_bytes else None
-        if img_bytes is None and ((selected and why != "episodes_off") or claim):
-            img_bytes = await _recording_frame(camera, (start_ts + end_ts) / 2)
-            img_src = "recording" if img_bytes else None
+    picture_why: dict = {}
+    wanted = label == "person" and (selected or claim)
+    if wanted:
+        token = _picture_why.set(picture_why)
+        try:
+            if event.get("has_snapshot") is not False:
+                img_bytes = await _load_snapshot(event_id)
+                img_src = "snapshot" if img_bytes else None
+            else:
+                picture_why["snapshot"] = "none"
+            if img_bytes is None and ((selected and why != "episodes_off") or claim):
+                img_bytes = await _recording_frame(camera, (start_ts + end_ts) / 2, (start_ts, end_ts))
+                img_src = "recording" if img_bytes else None
+        finally:
+            _picture_why.reset(token)
     image = _open_image(img_bytes)
     img_b64 = base64.b64encode(img_bytes).decode() if image is not None else None
     # P144 6e: the event snapshot the GUI shows (the old responder's file) — in the background, never delays the pipe
@@ -681,6 +762,8 @@ async def _finish(a: _Arrival) -> dict:
 
     votes: list[checks.Vote] = []
     check: dict = {"pipe": PIPE_VERSION, "claim": bool(claim), "drive": {"selected": selected, "why": why}}
+    if label == "person":
+        check["snapshot"] = _snapshot_facts(data)  # N54: the GUI's box on the picture + «two faces» for the questions
     if a.gate:
         check["gate"] = a.gate
     if a.wrong_rule:
@@ -697,6 +780,11 @@ async def _finish(a: _Arrival) -> dict:
         check["episode_rule"] = episode_rule
     if image is not None:
         check["image"] = img_src
+        if img_src == "recording" and "frame_ts" in picture_why:
+            check["frame_ts"] = picture_why["frame_ts"]
+    elif wanted:
+        # DT05-s02: a fact about the PIPE, never an answer or a weight — counted on reading (no_picture_counts)
+        check["no_picture"] = "unreadable" if img_bytes else _no_picture_cause(picture_why)
     check_ran = False
     l0_ok = True
     if claim and image is not None:

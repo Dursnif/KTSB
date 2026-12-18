@@ -16,12 +16,13 @@ import yaml as _yaml
 
 from kaare_core import log_buffer
 from kaare_core.config import get_think_response_max_chars
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import limits, rotation
 
 
 def _load_settings() -> dict:
     try:
-        with open("/kaare/configs/settings.yaml", encoding="utf-8") as f:
+        with open(f"{ktsb_root()}/configs/settings.yaml", encoding="utf-8") as f:
             return _yaml.safe_load(f) or {}
     except Exception:
         return {}
@@ -29,7 +30,7 @@ def _load_settings() -> dict:
 
 _settings = _load_settings()
 _tc = _settings.get("think_cache", {})
-_CACHE_PATH = Path(_tc.get("path", "/kaare/state/think_cache.jsonl"))
+_CACHE_PATH = Path(_tc.get("path") or f"{ktsb_root()}/state/think_cache.jsonl")
 # P150: kept by size (Settings → Logs/Storage, storage_limits.think_cache_mb), not by a line count or days.
 _READ_SCAN_MAX_BYTES = 32 * 1_048_576  # a history search scans at most this much from the end of the file (IO bound)
 

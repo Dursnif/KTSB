@@ -1,10 +1,11 @@
 import re
 import time
-from pathlib import Path
 
 import yaml
 
-_RULES_PATH = Path("/kaare/configs/fastpath_rules.yaml")
+from kaare_core.paths import ktsb_root
+
+_RULES_PATH = ktsb_root() / "configs/fastpath_rules.yaml"
 
 _cache: dict | None = None
 _cache_ts: float = 0.0

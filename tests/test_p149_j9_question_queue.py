@@ -141,3 +141,10 @@ def test_camera_tool_ask_action(env):
     assert "ask" in tool
     out = asyncio.run(executor_camera._kamera({"action": "ask", "event_id": "f1", "_user_id": "user_a"}, "nb"))
     assert out and [q["event_id"] for q in questions.candidates("user_a")] == ["f1"]
+
+
+@pytest.fixture(autouse=True)
+def _events_have_pictures(monkeypatch):
+    """DT05-s02: a question is offered only with a kept picture. These tests are about other rules, so their events
+    count as pictured (the picture filter itself: tests/test_dt05_s02_no_picture.py)."""
+    monkeypatch.setattr(questions.frigate_store, "has_snapshot", lambda _event_id: True)

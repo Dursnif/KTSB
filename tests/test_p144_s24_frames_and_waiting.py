@@ -26,6 +26,9 @@ from kaare_core.users import frigate_consent
 from kaare_core.users import store as ustore
 from tests.test_p144_s06d_scene import CAMS, GOOD, SCENE, T0, UTC, _leaving
 
+# The household this test describes has Frigate's heavy modules (m4–m6) on; the shipped template has them off.
+pytestmark = pytest.mark.frigate_household
+
 LOOK_PERSON = {"person": True, "animal": "none", "vehicle": False, "nothing": False}
 DOWN = {"ok": False, "error": "All connection attempts failed", "text": "", "tool_calls": None, "unreachable": True}
 

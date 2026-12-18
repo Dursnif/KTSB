@@ -16,9 +16,10 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from adapters.llm_adapter import call_llm_chat
 from kaare_core.agents.miss_kare.personality import load_personality
@@ -30,8 +31,8 @@ from kaare_core.tools.i18n import get_lang, t
 from kaare_core.users.profile_manager import get_display_name
 from kaare_core.users.store import list_users
 
-_DB_PATH = Path("/kaare/state/memory/interactions.db")
-_USERS_DIR = Path("/kaare/state/users")
+_DB_PATH = ktsb_root() / "state/memory/interactions.db"
+_USERS_DIR = ktsb_root() / "state/users"
 _PORTRAIT_CAP = 3000  # chars — same tail-truncation approach llm_adapter.py's
 # personality_self block used before P105 Fase 3 Step 3
 # moved that block to a ranked knowledge_store query;

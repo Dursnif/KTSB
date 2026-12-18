@@ -16,11 +16,12 @@ import httpx
 import websockets
 import yaml
 
+from kaare_core.paths import ktsb_root
 from kaare_core.voice.screen import StreamChoice, StreamInfo, camera_streams, choose_stream
 
 log = logging.getLogger(__name__)
 
-SERVICES_PATH = Path("/kaare/configs/services.yaml")
+SERVICES_PATH = ktsb_root() / "configs/services.yaml"
 DEFAULT_RTSP_PORT = 8554
 PROBE_TTL_S = 6 * 3600.0
 CONFIG_TTL_S = 60.0

@@ -35,14 +35,15 @@ from kaare_core.domain import frigate_store
 from kaare_core.frigate_user import settings as fu_settings
 from kaare_core.frigate_user import store as fu_store
 from kaare_core.memory import memory_embed_models
+from kaare_core.paths import ktsb_root
 from kaare_core.retention import argus_size
 from kaare_core.storage import limits, rawlog
 from kaare_core.tools import think_cache
 
 log = logging.getLogger(__name__)
 
-STATE_DIR = Path("/kaare/state")  # read per call (tests redirect it)
-LOGS_DIR = Path("/kaare/logs")
+STATE_DIR = ktsb_root() / "state"  # read per call (tests redirect it)
+LOGS_DIR = ktsb_root() / "logs"
 MB = 1_048_576
 GB = 1024**3
 
@@ -203,7 +204,7 @@ def classes() -> list[DataClass]:
                   **_limit_here("raw_ha_events_mb")),
         DataClass("raw_frigate_mqtt", "logs", lambda: [Path(rawlog.RAW_DIR)],
                   size=lambda: rawlog.total_bytes("frigate_mqtt"), **_limit_here("raw_frigate_mqtt_mb")),
-        DataClass("logs", "logs", lambda: [lg], size=lambda: _top_logs_bytes(lg), phase="5"),
+        DataClass("logs", "logs", lambda: [lg], size=lambda: _top_logs_bytes(lg), **_limit_here("logs_mb")),
         DataClass("frigate_snapshots", "frigate_images", lambda: [snaps],
                   size=lambda: _walk_bytes([snaps], "*.jpg", top_only=True),
                   get_limit=_snapshots_limit, set_limit=_set_snapshots_limit, home="frigate"),

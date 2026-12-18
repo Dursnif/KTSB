@@ -28,11 +28,12 @@ from lxml import html as lxml_html
 
 from adapters import web_fetch
 from kaare_core.config import get_service
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 
 log = logging.getLogger(__name__)
 
-DB_PATH = Path("/kaare/state/law/lovdata.db")
+DB_PATH = ktsb_root() / "state/law/lovdata.db"
 DEFAULT_DATASETS = (
     "https://api.lovdata.no/v1/publicData/get/gjeldende-lover.tar.bz2",
     "https://api.lovdata.no/v1/publicData/get/gjeldende-sentrale-forskrifter.tar.bz2",

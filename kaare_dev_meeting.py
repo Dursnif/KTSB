@@ -34,9 +34,11 @@ from pathlib import Path
 import httpx
 import yaml
 
+from kaare_core import access
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import json as _json
 
 from adapters.llm_adapter import _current_rid as _rid_ctx_meet
@@ -103,8 +105,8 @@ logging.basicConfig(
 log = logging.getLogger("dev_meeting")
 
 # ── Configuration ─────────────────────────────────────────────────────────────
-DEV_DIR = Path("/kaare/state/memory/dev_meetings")
-LATEST_PATH = Path("/kaare/state/memory/dev_meeting_latest.md")
+DEV_DIR = ktsb_root() / "state/memory/dev_meetings"
+LATEST_PATH = ktsb_root() / "state/memory/dev_meeting_latest.md"
 
 
 _default_cfg = _llm("default")
@@ -120,9 +122,9 @@ MECHANIC_WINDOW = 6
 
 _CURRENT_MEET_RID: str = ""
 
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
-_LEDER_PRESET_DIR = Path("/kaare/configs/meeting_leder")
-_LEDER_CUSTOM_PATH = Path("/kaare/configs/meeting_leder/dev_egendefinert.md")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
+_LEDER_PRESET_DIR = ktsb_root() / "configs/meeting_leder"
+_LEDER_CUSTOM_PATH = ktsb_root() / "configs/meeting_leder/dev_egendefinert.md"
 _VALID_LEDER_PRESETS = ("standard", "streng", "utforskende", "egendefinert")
 
 
@@ -181,15 +183,15 @@ def _strip_think(text: str) -> str:
     return content
 
 
-KARE_CORE = _load("/kaare/configs/personality_core.md")
-KARE_BEHAVIOR = _load("/kaare/configs/personality_behavior.md")
+KARE_CORE = _load(f"{ktsb_root()}/configs/personality_core.md")
+KARE_BEHAVIOR = _load(f"{ktsb_root()}/configs/personality_behavior.md")
 
 _MECHANIC_DIR = Path(__file__).parent / "kaare_core" / "agents" / "mechanic"
 
 
 def _load_mechanic_pers(role: str = "standard", lang: str = "nb") -> str:
     if role == "egendefinert":
-        custom = Path("/kaare/configs/meeting_role_mechanic_custom.md")
+        custom = ktsb_root() / "configs/meeting_role_mechanic_custom.md"
         if custom.exists():
             return custom.read_text(encoding="utf-8")
     suffix = "" if lang == "nb" else f"_{lang}"
@@ -214,7 +216,7 @@ def _load_mechanic_pers(role: str = "standard", lang: str = "nb") -> str:
 def _get_mechanic_meeting_role() -> str:
     try:
         data = (
-            yaml.safe_load(Path("/kaare/configs/settings.yaml").read_text(encoding="utf-8")) or {}
+            yaml.safe_load((ktsb_root() / "configs/settings.yaml").read_text(encoding="utf-8")) or {}
         )
         return data.get("meeting_roles", {}).get("mechanic", "undersøker")
     except Exception:
@@ -253,7 +255,7 @@ def _get_memory_context(lang: str = "nb") -> str:
         log.warning("Could not load STM daily summaries: %s", e)
 
     try:
-        conn = sqlite_files.connect("/kaare/state/memory/interactions.db")
+        conn = sqlite_files.connect(f"{ktsb_root()}/state/memory/interactions.db")
         rows = conn.execute(
             "SELECT narrative, topics, user_id FROM episodes WHERE status = 'ok' ORDER BY id DESC LIMIT 5"
         ).fetchall()
@@ -298,10 +300,10 @@ def _get_memory_context(lang: str = "nb") -> str:
 async def _run_health_check(lang: str = "nb") -> str:
     """Run scripts/health_check.py --json and return a formatted text summary for the meeting."""
     try:
-        env = {**os.environ, "PYTHONPATH": "/kaare"}
+        env = {**os.environ, "PYTHONPATH": str(ktsb_root())}
         proc = await asyncio.create_subprocess_exec(
-            "/kaare/venv/bin/python",
-            "/kaare/scripts/health_check.py",
+            f"{ktsb_root()}/venv/bin/python",
+            f"{ktsb_root()}/scripts/health_check.py",
             "--json",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -605,7 +607,7 @@ def _get_admin_comment(lang: str = "nb") -> str:
     written) — clearing the file after read prevents it from being re-injected into
     every meeting indefinitely.
     """
-    comments_dir = Path("/kaare/state/meeting_comments/dev")
+    comments_dir = ktsb_root() / "state/meeting_comments/dev"
     try:
         files = sorted(comments_dir.glob("*.txt"), reverse=True)
         for f in files:
@@ -624,7 +626,7 @@ def _get_recent_changes(lang: str = "nb") -> str:
 
     try:
         result = subprocess.run(
-            ["git", "-C", "/kaare", "log", "--oneline", "--since=48 hours ago"],
+            ["git", "-C", str(ktsb_root()), "log", "--oneline", "--since=48 hours ago"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -636,7 +638,7 @@ def _get_recent_changes(lang: str = "nb") -> str:
         pass
 
     try:
-        pending = Path("/kaare/PENDING_SYNC.md")
+        pending = ktsb_root() / "PENDING_SYNC.md"
         if pending.exists():
             lines = [
                 ln
@@ -938,7 +940,7 @@ async def _probe_cloud() -> bool:
     """Return True if the cloud endpoint accepts our API key."""
     cloud_cfg = _llm("cloud")
     api_key_env = cloud_cfg.get("api_key_env", "CLOUD_API_KEY")
-    api_key = _load_env("/kaare/configs/nvidia.env").get(api_key_env, "")
+    api_key = _load_env(f"{ktsb_root()}/configs/nvidia.env").get(api_key_env, "")
     if not api_key:
         return False
     try:
@@ -960,7 +962,7 @@ async def _probe_cloud() -> bool:
 async def _ask_cloud(conversation: str, is_final: bool, lang: str = "nb") -> str:
     cloud_cfg = _llm("cloud")
     api_key_env = cloud_cfg.get("api_key_env", "CLOUD_API_KEY")
-    api_key = _load_env("/kaare/configs/nvidia.env").get(api_key_env, "")
+    api_key = _load_env(f"{ktsb_root()}/configs/nvidia.env").get(api_key_env, "")
     if not api_key:
         return t("meet_no_api_key", get_lang("global"))
 
@@ -1049,11 +1051,18 @@ def _write_report(
 
 # ── Main flow ─────────────────────────────────────────────────────────────────
 async def main() -> None:
+    """The dev meeting in its own access scope (s06 R11)."""
+    with access.scope():
+        await _main_scoped()
+
+
+async def _main_scoped() -> None:
     global _CURRENT_MEET_RID
 
     _meet_rid = f"rid-meet-{int(time.time() * 1000)}"
     _meet_token = _rid_ctx_meet.set(_meet_rid)
     _src_token = _src_ctx_meet.set("meet")
+    access.system(access.KARE, rid=_meet_rid, source="dev_meeting")  # KTSB's own job: the gate's fixed list (P120-u01)
     _CURRENT_MEET_RID = _meet_rid
     now = now_local()
     date_str = now.strftime("%Y-%m-%d")
@@ -1065,7 +1074,7 @@ async def main() -> None:
     log.info("=== Utviklingsmøte starter – %s ===", date_str)
 
     # Les tema fra admin (tøm etter bruk)
-    _topics_file = Path("/kaare/state/meeting_topics.json")
+    _topics_file = ktsb_root() / "state/meeting_topics.json"
     _admin_topic = ""
     try:
         _topics = _json.loads(_topics_file.read_text(encoding="utf-8"))
@@ -1309,7 +1318,7 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    _lock = Path("/kaare/state/meeting_active.lock")
+    _lock = ktsb_root() / "state/meeting_active.lock"
     _lock.touch()
     try:
         asyncio.run(main())

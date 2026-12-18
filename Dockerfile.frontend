@@ -3,6 +3,9 @@ WORKDIR /app
 COPY frontend/package*.json ./
 RUN npm ci
 COPY frontend/ .
+# DT04-S05x: the page knows which release it is, so the update card asks for a reload only when page and server differ
+ARG KTSB_VERSION=dev
+ENV VITE_KTSB_VERSION=${KTSB_VERSION}
 RUN npm run build
 
 FROM nginx:alpine

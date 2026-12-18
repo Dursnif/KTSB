@@ -12,11 +12,13 @@ from pathlib import Path
 
 import yaml
 
-CLIENTS_DIR = Path("/kaare/state/vpn_clients")
+from kaare_core.paths import ktsb_root
+
+CLIENTS_DIR = ktsb_root() / "state/vpn_clients"
 INDEX_PATH = CLIENTS_DIR / "clients.json"
 SERVER_PUBKEY_PATH = Path("/etc/wireguard/server_public.key")
 WG_MANAGE = "/usr/local/bin/kaare-wg-manage"
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 
 
 def _vpn_settings() -> dict:

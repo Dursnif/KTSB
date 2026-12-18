@@ -16,9 +16,10 @@ from pathlib import Path
 
 import websockets
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from kaare_core import log_buffer
 from kaare_core.config import get_service as _svc
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import rawlog
 
 # ─── Config ───────────────────────────────────────────────────────────────────
@@ -38,8 +39,8 @@ SUBSCRIBE_EVENTS: list[str] = _HA_CFG.get(
 )
 RECONNECT_DELAY: int = int(_HA_CFG.get("reconnect_delay", 10))
 
-TOKEN_FILE = Path("/kaare/configs/ha_token.env")
-LOG_PATH = Path("/kaare/logs/ha_events.log")
+TOKEN_FILE = ktsb_root() / "configs/ha_token.env"
+LOG_PATH = ktsb_root() / "logs/ha_events.log"
 
 # ─── Logging ──────────────────────────────────────────────────────────────────
 

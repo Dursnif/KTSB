@@ -14,6 +14,7 @@ Vault system:
 """
 
 import base64
+import hashlib
 import json
 import logging
 import re
@@ -27,6 +28,7 @@ import yaml
 from kaare_core import session_keys
 from kaare_core.config import now_local
 from kaare_core.crypto import decrypt_dict, decrypt_text, encrypt_dict, encrypt_text, seal, unseal
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import limits, rotation
 from kaare_core.tools.household_state import read_household_state
 from kaare_core.tools.i18n import get_lang, t
@@ -45,7 +47,7 @@ _PLAINTEXT_KEYS = frozenset(
 
 logger = logging.getLogger(__name__)
 
-USERS_DIR = Path("/kaare/state/users")
+USERS_DIR = ktsb_root() / "state/users"
 
 # Accounts that are system-only — never appear in household block
 SYSTEM_ACCOUNTS: set[str] = (
@@ -128,7 +130,7 @@ def _write_obs_text(user_id: str, content: str, allow_system_key: bool = False) 
     plain_path.write_text(content, encoding="utf-8")
 
 
-_TEMPLATE_PATH = Path("/kaare/configs/profile_template.yaml")
+_TEMPLATE_PATH = ktsb_root() / "configs/profile_template.yaml"
 
 
 def _empty_profile(user_id: str) -> dict:
@@ -285,6 +287,18 @@ def load_profile(user_id: str, allow_system_key: bool = False) -> dict:
         return _empty_profile(user_id)
 
 
+def _private_on_disk(path: Path):
+    """The encrypted private part already in the file, or None. A save without the person's key keeps it as it is."""
+    try:
+        if path.exists():
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("private_encrypted"):
+                return data["private_encrypted"]
+    except Exception as e:
+        logger.warning(f"[PROFILE] could not read the private part before saving: {e}")
+    return None
+
+
 def save_profile(user_id: str, profile: dict, allow_system_key: bool = False) -> None:
     profile["updated"] = now_local().strftime("%Y-%m-%d")
     path = _user_dir(user_id) / "profile.yaml"
@@ -308,6 +322,10 @@ def save_profile(user_id: str, profile: dict, allow_system_key: bool = False) ->
         to_write = plaintext
     else:
         to_write = profile
+        if "private_encrypted" not in profile:  # loaded without the person's key: never drop their private part
+            kept = _private_on_disk(path)
+            if kept is not None:
+                to_write = {**profile, "private_encrypted": kept}
     tmp = path.with_suffix(".tmp")
     tmp.write_text(
         yaml.dump(to_write, allow_unicode=True, default_flow_style=False, sort_keys=False),
@@ -344,13 +362,37 @@ def update_profile_field(user_id: str, field: str, value: Any, reason: str) -> N
     save_profile(user_id, profile)
 
 
-def add_observation(user_id: str, text: str, allow_system_key: bool = False) -> None:
-    """Legg til en dagsbasert observasjon, trim etterpå. Kryptert hvis sesjonsnøkkel tilgjengelig."""
+# One id per saved observation (BUG-log 2026-12-07: a receipt points at ONE save). It is written in the observation's
+# own text — so it is encrypted with it, never in clear — and the receipt ref names it. Lines from before carry none:
+# they are read as before, and a change to one is named by a hash of that line (`line-…`), never by the search text.
+_OBS_ID_RE = re.compile(r"obs-[0-9a-f]{10}")
+
+
+def _new_obs_id(user_id: str, text: str) -> str:
+    seed = f"{now_local().isoformat(timespec='microseconds')}|{user_id}|{text}"
+    return "obs-" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:10]
+
+
+def _line_id(line: str, section_id: str | None) -> str:
+    """The id a changed line is named by: its own id, else its dated section's id, else a hash of the line itself."""
+    m = _OBS_ID_RE.search(line)
+    if m:
+        return m.group(0)
+    if section_id:
+        return section_id
+    return "line-" + hashlib.sha1(line.strip().encode("utf-8")).hexdigest()[:10]
+
+
+def add_observation(user_id: str, text: str, allow_system_key: bool = False) -> str:
+    """Legg til en dagsbasert observasjon, trim etterpå. Kryptert hvis sesjonsnøkkel tilgjengelig.
+    Returns the observation's id (written on its dated header line, `## YYYY-MM-DD [obs-…]`)."""
     date_str = now_local().strftime("%Y-%m-%d")
-    entry = f"\n## {date_str}\n{text.strip()}\n"
+    obs_id = _new_obs_id(user_id, text.strip())
+    entry = f"\n## {date_str} [{obs_id}]\n{text.strip()}\n"
     content = _read_obs_text(user_id, allow_system_key=allow_system_key) + entry
     _write_obs_text(user_id, content, allow_system_key=allow_system_key)
     _trim_observations(user_id, allow_system_key=allow_system_key)
+    return obs_id
 
 
 def update_nested_profile_field(user_id: str, section: str, field: str, value: str) -> str:
@@ -462,41 +504,69 @@ def _trim_observations(user_id: str, allow_system_key: bool = False) -> None:
         _write_obs_text(user_id, trimmed, allow_system_key=allow_system_key)
 
 
-def delete_observation_fragment(user_id: str, fragment: str) -> tuple[bool, int]:
-    """Delete lines from observations that contain the fragment.
-    Returns (found_and_deleted, count_deleted)."""
+def _section_ids(lines: list[str]) -> list[str | None]:
+    """For each line: the id on the dated header of the section it stands in (None before the first / an old header)."""
+    out: list[str | None] = []
+    current: str | None = None
+    for ln in lines:
+        if ln.startswith("## "):
+            m = _OBS_ID_RE.search(ln)
+            current = m.group(0) if m else None
+        out.append(current)
+    return out
+
+
+def delete_observation_lines(user_id: str, fragment: str) -> list[str]:
+    """Delete the lines that contain the fragment. Returns the ids of the lines removed ([] = nothing found)."""
     content = _read_obs_text(user_id)
     if not content:
-        return False, 0
+        return []
     lines = content.splitlines(keepends=True)
-    remaining = [ln for ln in lines if fragment.lower() not in ln.lower()]
-    count = len(lines) - len(remaining)
-    if count == 0:
-        return False, 0
+    owners = _section_ids(lines)
+    removed, remaining = [], []
+    for ln, sid in zip(lines, owners, strict=True):
+        if fragment.lower() in ln.lower():
+            removed.append(_line_id(ln, sid))
+        else:
+            remaining.append(ln)
+    if not removed:
+        return []
     _write_obs_text(user_id, "".join(remaining))
-    return True, count
+    return list(dict.fromkeys(removed))
 
 
-def edit_observation_fragment(user_id: str, fragment: str, new_text: str) -> tuple[bool, int]:
-    """Replace lines containing fragment with new_text.
-    Returns (found_and_changed, count_changed)."""
+def edit_observation_lines(user_id: str, fragment: str, new_text: str) -> list[str]:
+    """Replace the lines that contain the fragment with new_text. Each changed line gets its own new id in its date
+    marker (`[YYYY-MM-DD obs-…] text`). Returns those ids ([] = nothing found)."""
     content = _read_obs_text(user_id)
     if not content:
-        return False, 0
+        return []
     lines = content.splitlines(keepends=True)
-    result = []
-    changed = 0
+    result, ids = [], []
     date = now_local().strftime("%Y-%m-%d")
     for line in lines:
         if fragment.lower() in line.lower():
-            result.append(f"[{date}] {new_text.strip()}\n")
-            changed += 1
+            obs_id = _new_obs_id(user_id, f"{len(ids)}|{new_text.strip()}")
+            result.append(f"[{date} {obs_id}] {new_text.strip()}\n")
+            ids.append(obs_id)
         else:
             result.append(line)
-    if changed == 0:
-        return False, 0
+    if not ids:
+        return []
     _write_obs_text(user_id, "".join(result))
-    return True, changed
+    return ids
+
+
+def delete_observation_fragment(user_id: str, fragment: str) -> tuple[bool, int]:
+    """Delete lines from observations that contain the fragment. Returns (found_and_deleted, count_deleted)."""
+    removed = delete_observation_lines(user_id, fragment)
+    return bool(removed), len(removed)
+
+
+def edit_observation_fragment(user_id: str, fragment: str, new_text: str) -> tuple[bool, int]:
+    """Replace lines containing fragment with new_text. Returns (found_and_changed, count_changed)."""
+    ids = edit_observation_lines(user_id, fragment, new_text)
+    return bool(ids), len(ids)
 
 
 # ── Voice unlock config ────────────────────────────────────────────────────────
@@ -750,6 +820,35 @@ def get_household_visible(user_id: str) -> dict:
     return hv_new
 
 
+_LIST_KEEP = 10
+
+
+def _as_entries(raw) -> list:
+    """A list field as a list, whatever shape is on disk: None → [], a legacy string or one dict → [it]."""
+    if raw is None:
+        return []
+    if isinstance(raw, list):
+        return list(raw)
+    if isinstance(raw, str):
+        return [raw] if raw.strip() else []
+    if isinstance(raw, dict):
+        return [raw]
+    return []
+
+
+def _with_entry(raw, entry: dict) -> list:
+    """Add a structured entry to the person's list and leave their other entries alone. An entry with a `trigger`
+    (e.g. `household_home`) is ONE per person: a newer one replaces the older one with the same trigger."""
+    items = _as_entries(raw)
+    trigger = entry.get("trigger")
+    if trigger:
+        items = [e for e in items if not (isinstance(e, dict) and e.get("trigger") == trigger)]
+    else:
+        items = [e for e in items if e != entry]
+    items.append(entry)
+    return items[-_LIST_KEEP:]
+
+
 def update_household_visible(user_id: str, field: str, value: Any) -> str:
     """Write a single field to household_visible. Field must be in HOUSEHOLD_VISIBLE_FIELDS."""
     if field not in HOUSEHOLD_VISIBLE_FIELDS:
@@ -763,11 +862,13 @@ def update_household_visible(user_id: str, field: str, value: Any) -> str:
     if isinstance(default, list):
         if isinstance(value, list):
             hv[field] = value
+        elif isinstance(value, dict):  # a structured entry ({text, set, expires, trigger}) — was silently dropped
+            hv[field] = _with_entry(hv.get(field), value)
         elif value and isinstance(value, str):
-            existing = hv.get(field) or []
+            existing = _as_entries(hv.get(field))
             if value not in existing:
                 existing.append(value)
-            hv[field] = existing[-10:]  # keep at most 10 recent entries
+            hv[field] = existing[-_LIST_KEEP:]  # keep at most 10 recent entries
     else:
         hv[field] = value
     profile["household_visible"] = hv

@@ -8,17 +8,18 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from kaare_core import config_migrations, config_store
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.i18n import get_lang
 
 _log = logging.getLogger(__name__)
 
 _IN_DOCKER = os.path.exists("/.dockerenv")
-CONFIG_DIR = Path("/kaare/configs")
-_DEFAULT_DIR = Path("/kaare/configs_default")
+CONFIG_DIR = ktsb_root() / "configs"
+_DEFAULT_DIR = ktsb_root() / "configs_default"
 # GUI-written (distribution profile, domains/services on/off). Lives on the configs volume so GUI
 # changes survive a Docker upgrade (P127); the repo-root path is where installs before P127 kept it.
 CAPABILITY_MAP_PATH = CONFIG_DIR / "capability_map.yaml"
-_LEGACY_CAPABILITY_MAP_PATH = Path("/kaare/capability_map.yaml")
+_LEGACY_CAPABILITY_MAP_PATH = ktsb_root() / "capability_map.yaml"
 
 
 def ensure_config_file(target: Path, legacy: Path | None = None) -> Path:
@@ -61,7 +62,10 @@ def _load_required(name: str) -> dict:
     config store so a file being replaced by another container is retried, not read as empty (P134)."""
     path = CONFIG_DIR / name
     if not path.exists():
-        raise FileNotFoundError(path)
+        raise FileNotFoundError(
+            f"{path} is missing. KTSB reads its settings from {CONFIG_DIR} (the folder with the code, or KTSB_HOME); "
+            f"a new install gets them from {_DEFAULT_DIR} (configs_default) — run scripts/migrate_configs.py or copy them."
+        )
     return config_store.read_yaml(path)
 
 
@@ -438,6 +442,8 @@ def get_network_settings() -> dict:
                 "vpn_subnet": str(net.get("vpn_subnet") or "10.0.0.0/24").strip(),
                 "trusted_proxies": [str(x).strip() for x in proxies if str(x).strip()],
                 "api_docs": bool(net.get("api_docs", False)),
+                # P120-u01 E6: connections whose source KTSB cannot see (Docker Desktop) — «not_home» unless chosen
+                "unseen_sources": "home" if net.get("unseen_sources") == "home" else "not_home",
             }
             _net_cache["mtime"] = mtime
         return {k: (list(v) if isinstance(v, list) else v) for k, v in _net_cache["net"].items()}
@@ -511,7 +517,16 @@ def get_capability_map() -> dict:
     return _read_yaml_live(CAPABILITY_MAP_PATH.name)
 
 
-DEFAULT_MODELS_DIR = "/kaare/models"
+DEFAULT_MODELS_DIR = f"{ktsb_root()}/models"
+
+
+def default_embedding_model_path() -> str:
+    return f"{ktsb_root()}/models/bge-m3"
+
+
+def embedding_model_path(embedding: dict | None) -> str:
+    """Folder of the local embedding model, from the `embedding` block of services.yaml; missing or blank = the default."""
+    return str((embedding or {}).get("model_path") or "").strip() or default_embedding_model_path()
 
 
 def get_models_dir() -> Path:
@@ -614,9 +629,20 @@ def is_stt_enabled() -> bool:
     return bool(_SERVICES.get("voice", {}).get("stt", {}).get("enabled", True))
 
 
-def save_tool_permissions(data: dict) -> None:
-    """Write new tool_permissions.yaml and hot-reload the cache."""
-    config_store.write_yaml(CONFIG_DIR / "tool_permissions.yaml", data, "gui:tool_permissions")
+# The keys the role matrix (Brukere → «Tool-tillatelser per rolle») owns; `agent_tools` belongs to Settings → Agenter.
+TOOL_PERMISSION_MATRIX_KEYS = ("always_included", "no_always_included", "roles")
+
+
+def update_tool_permissions(changes: dict, reason: str) -> None:
+    """Set only the given top-level keys of tool_permissions.yaml — under the config lock, onto the file as it is now —
+    then hot-reload the cache. Each GUI part writes only what it owns, so a save in one never puts back a stale copy of
+    another's keys (P153-s06: the matrix used to write the whole file, agent_tools included)."""
+
+    def _apply(data):
+        for key, value in changes.items():
+            data[key] = value
+
+    config_store.update_yaml(CONFIG_DIR / "tool_permissions.yaml", _apply, reason)
     _load_tool_permissions()
 
 
@@ -749,7 +775,7 @@ def get_tools_withheld_for_role(role: str, user_id: str = "") -> list[str]:
     return sorted(withheld)
 
 
-def get_tools_for_role(role: str, user_id: str = "") -> list:
+def get_tools_for_role(role: str, user_id: str = "", lang: str | None = None) -> list:
     """
     Return the filtered tool list for the given user role and language.
 
@@ -762,7 +788,8 @@ def get_tools_for_role(role: str, user_id: str = "") -> list:
     # PLC0415: circular: config is imported by tools.definitions
     from kaare_core.tools.definitions import get_library_no_online, get_tools  # noqa: PLC0415
 
-    lang = get_lang(user_id) if user_id else "nb"
+    # DT05-s02: the turn's language when the caller knows it (an English turn gets English tool descriptions)
+    lang = lang or (get_lang(user_id) if user_id else "nb")
     all_tools = get_tools(lang)
     lib_no_online = get_library_no_online(lang)
 
@@ -819,7 +846,7 @@ def _report_tool_consistency_alert(mismatches: list[str]) -> None:
         "mismatches": mismatches,
     }
     try:
-        with open("/kaare/logs/route_decisions.log", "a", encoding="utf-8") as f:
+        with open(f"{ktsb_root()}/logs/route_decisions.log", "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception:
         _log.exception("_report_tool_consistency_alert: failed to write route_decisions.log")

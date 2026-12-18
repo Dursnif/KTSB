@@ -26,6 +26,9 @@ log = logging.getLogger(__name__)
 # the API process is updated at once through invalidate().
 _CACHE_TTL = 10.0
 _cache: dict = {"faces": frozenset(), "at": 0.0}
+# The door's memory (BUG-log 2026-11-26): has consent been read once in this process? Until it has, an unreadable DB
+# means every Frigate name is treated as opted out (fail closed); after one good read a DB error keeps the last good set.
+_door: dict = {"read_ok": False, "warned": False}
 
 SELF_DECIDING_ROLES = {"young_adult", "adult", "admin"}
 GUARDED_ROLES = {"child", "teen"}
@@ -65,6 +68,7 @@ def untracked_faces() -> frozenset[str]:
     try:
         _cache["faces"] = frozenset(store.list_untracked_frigate_faces())
         _cache["at"] = now
+        _door["read_ok"] = True
     except Exception as e:
         log.warning("frigate consent: could not read opted-out faces: %s", e)
     return _cache["faces"]
@@ -94,9 +98,18 @@ def _name_of(sub_label) -> str:
 
 
 def is_untracked(sub_label) -> bool:
-    """True when this sub_label (a name, or Frigate's [name, score]) is an opted-out person."""
+    """True when this sub_label (a name, or Frigate's [name, score]) is an opted-out person — or when consent has never
+    been read in this process (fail closed: every name is treated as opted out until it can be read)."""
     name = _name_of(sub_label).strip()
-    return bool(name) and name.casefold() in untracked_faces()
+    if not name:
+        return False
+    faces = untracked_faces()
+    if not _door["read_ok"]:
+        if not _door["warned"]:
+            log.warning("frigate consent: never read yet — every Frigate name is dropped until it can be read")
+            _door["warned"] = True
+        return True
+    return name.casefold() in faces
 
 
 def strip_event(ev: dict) -> dict:

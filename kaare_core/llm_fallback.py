@@ -20,11 +20,12 @@ import json
 import logging
 import time
 from datetime import UTC, datetime
-from pathlib import Path
+
+from kaare_core.paths import ktsb_root
 
 log = logging.getLogger(__name__)
 
-_FLAG_PATH = Path("/kaare/runtime/kare_9b_fallback.json")
+_FLAG_PATH = ktsb_root() / "runtime/kare_9b_fallback.json"
 _RETRY_COOLDOWN = 60  # seconds between main-model retry attempts
 
 

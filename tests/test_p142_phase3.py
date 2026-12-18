@@ -46,6 +46,7 @@ def test_proven_callers_unchanged_new_callers_in_shadow():
     assert chat.pop("tool_call_as_text") == MODE_ON, "proven by DT04 R2 2.16 — corrects by default"
     assert chat.pop("action_claim") == MODE_SHADOW, "new rule (Phase 4) starts in shadow"
     assert chat.pop("visual_claim_no_image") == MODE_SHADOW, "new rule (R140) starts in shadow"
+    assert chat.pop("unsourced_fact") == MODE_SHADOW, "new rule (P142 honesty b, 2026-12-11) starts in shadow"
     assert set(chat.values()) == {MODE_ON}
     for profile in ("mechanic", "mechanic_summary", "dev_slot", "reflection_topic"):
         assert set(_modes(ModelEnforcer.for_profile(profile, "nb")).values()) == {MODE_SHADOW}

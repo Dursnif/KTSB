@@ -17,7 +17,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx
@@ -26,18 +25,19 @@ import yaml
 from adapters import web_fetch
 from adapters.official_source import find_official_pages
 from kaare_core.config import now_local
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.i18n import get_lang, t
 
 log = logging.getLogger(__name__)
 
 _BRAVE_URL = "https://api.search.brave.com/res/v1/web/search"
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
-_SERVICES_PATH = Path("/kaare/configs/services.yaml")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
+_SERVICES_PATH = ktsb_root() / "configs/services.yaml"
 
 _BRAVE_KEY = os.getenv("BRAVE_API_KEY", "")
 
 
-_TEMPLATE_SERVICES_PATH = Path("/kaare/configs_default/services.yaml")
+_TEMPLATE_SERVICES_PATH = ktsb_root() / "configs_default/services.yaml"
 _PROVIDERS = ("searxng", "brave")
 
 

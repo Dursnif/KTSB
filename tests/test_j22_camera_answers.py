@@ -9,6 +9,7 @@ admin kunne verifisere alle brukere» («det var min kone Userb»).
 Same tmp fixture as the J2 tests (users.db, frigate.db, weights.db at tmp_path). Placeholders."""
 import asyncio
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -90,7 +91,8 @@ def test_the_members_own_answer_wins(env):
     j2._store(j2._ev("e1", NOW - H))
     assert questions.answer("user_a", "e1", "no", channel="gui")["ok"]
     assert questions.answer_about("boss", "user_a", "e1", channel="chat") == {"ok": False, "error": "own_answer"}
-    j2._store(j2._ev("e2", NOW - H, ref=None, kind="unknown", claim="none", sensors={}))
+    # N54: another moment than e1 — the same camera at the same time would be two people, never asked about
+    j2._store(j2._ev("e2", NOW - 2 * H, ref=None, kind="unknown", claim="none", sensors={}))
     assert questions.answer_about("boss", "user_a", "e2", channel="chat")["ok"]
     assert questions.answer("user_a", "e2", "no", channel="chat")["ok"]  # the member corrects admin's answer
     assert fstore.event_by_id("e2").person_ref is None and fstore.event_by_id("e2").check["human"]["by"] == "user_a"
@@ -132,3 +134,10 @@ def test_the_card_endpoints_are_admin_only(env):
     assert c.post("/api/frigate_user/questions/who/answer", json=body, headers=hdr("user_a", "adult")).status_code == 403
     r = c.post("/api/frigate_user/questions/who/answer", json=body, headers=hdr("boss", "admin"))
     assert r.status_code == 200 and fstore.event_by_id("e1").person_ref == "user_a"
+
+
+@pytest.fixture(autouse=True)
+def _events_have_pictures(monkeypatch):
+    """DT05-s02: a question is offered only with a kept picture. These tests are about other rules, so their events
+    count as pictured (the picture filter itself: tests/test_dt05_s02_no_picture.py)."""
+    monkeypatch.setattr(questions.frigate_store, "has_snapshot", lambda _event_id: True)
