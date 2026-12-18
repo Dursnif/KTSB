@@ -23,6 +23,7 @@ from adapters import frigate_adapter
 from kaare_core.config_migrations import fill_missing_keys
 from kaare_core.frigate_user import settings as fsettings
 from kaare_core.frigate_user import store as fstore
+from kaare_core.paths import ktsb_root
 from kaare_core.routers import router_frigate_user as rfu
 from kaare_core.users import frigate_consent
 from kaare_core.users import store as ustore
@@ -70,7 +71,7 @@ def test_live_frames_folder(monkeypatch):
     # P144-s17: conftest points frigate.db at tmp in every test — check the rule on the shipped path (pure path math)
     monkeypatch.setattr(fstore, "DB_PATH", conftest.LIVE_FRIGATE_DB)
     assert fstore.DB_PATH.parent.parent / "frigate_snapshots" / "episodes" == fstore.episode_frames_dir()
-    assert str(fstore.episode_frames_dir()) == "/kaare/state/frigate_snapshots/episodes"
+    assert str(fstore.episode_frames_dir()) == f"{ktsb_root()}/state/frigate_snapshots/episodes"
 
 
 # ── save + read ─────────────────────────────────────────────────────────────────

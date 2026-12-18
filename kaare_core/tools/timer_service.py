@@ -26,7 +26,7 @@ from typing import Any
 
 import httpx
 
-from kaare_core import log_buffer, receipts
+from kaare_core import access, log_buffer, receipts
 from kaare_core.app_state import get_stm
 from kaare_core.background import spawn
 from kaare_core.config import (
@@ -40,16 +40,17 @@ from kaare_core.config import (
 from kaare_core.config import (
     get_settings as _get_settings,
 )
+from kaare_core.paths import ktsb_root
 from kaare_core.service_auth import service_headers
 from kaare_core.tools.i18n import get_lang, get_speech_lang, t
 from kaare_core.users.profile_manager import get_profile_flag as _get_profile_flag
 from kaare_core.users.store import get_user as _get_user
 
 _timers: dict[str, dict[str, Any]] = {}
-_TOOL_LOG = Path("/kaare/logs/tool_calls.log")
-_PERSIST_PATH = Path("/kaare/state/timers.json")
-_PENDING_DIR = Path("/kaare/state/pending_notifications")
-_ACTION_QUEUE_PATH = Path("/kaare/state/action_queue.json")
+_TOOL_LOG = ktsb_root() / "logs/tool_calls.log"
+_PERSIST_PATH = ktsb_root() / "state/timers.json"
+_PENDING_DIR = ktsb_root() / "state/pending_notifications"
+_ACTION_QUEUE_PATH = ktsb_root() / "state/action_queue.json"
 _API_BASE = _svc("internal", "kaare_api")
 
 VALID_REPEATS = {"hourly", "daily", "weekdays", "weekend", "weekly"}
@@ -280,7 +281,7 @@ async def _deliver_tts(timer_info: dict[str, Any]) -> None:
                     r = await client.post(
                         f"{voice_url}/speak",
                         json={"text": tts_text, "target": attempt, "lang": lang, "wait": True},
-                        headers=service_headers(),
+                        headers={**service_headers(), **access.headers()},  # the owner's context (P120-u01)
                     )
                     if r.status_code == 404:
                         _log("tts_target_unknown", timer_id=timer_id, target=attempt)
@@ -313,6 +314,15 @@ async def _deliver_ha(timer_info: dict[str, Any]) -> None:
                 reason="missing action or entity_id",
             )
             return
+        # Decided again now, under the owner's context of today (role read again): a timer never acts beyond what its
+        # owner may do at the moment it fires (P120-u01).
+        decision = access.decide(access.HA_WRITE, {"action": ha_payload["action"], "entity_id": ha_payload["entity_id"]},
+                                 lang=get_lang(timer_info.get("user_id", "global")))
+        if not decision:
+            _log("ha_deliver_refused", timer_id=timer_info.get("id"), step=decision.step)
+            queue_chat_notification(timer_info.get("user_id", "global"), decision.text,
+                                    source_id=str(timer_info.get("id") or ""))
+            return
         ha_url = _svc("internal", "ha_gateway")
         body = {
             "action": ha_payload["action"],
@@ -321,7 +331,8 @@ async def _deliver_ha(timer_info: dict[str, Any]) -> None:
             "source": "timer",
         }
         async with httpx.AsyncClient(timeout=30.0) as client:
-            r = await client.post(f"{ha_url}/api/ha_apply", json=body, headers=service_headers())
+            r = await client.post(f"{ha_url}/api/ha_apply", json=body,
+                                  headers={**service_headers(), **access.headers()})  # the gateway decides again
         _log(
             "ha_delivered",
             timer_id=timer_info.get("id"),
@@ -372,14 +383,15 @@ async def _deliver_chat(timer_info: dict[str, Any], rid: str = "") -> None:
     )
 
 
-async def _deliver_llm(timer_id: str, prompt: str, user_id: str) -> bool:
+async def _deliver_llm(timer_id: str, prompt: str, user_id: str, origin: str = "") -> bool:
     """Call /api/generate with the prompt (llm_task). Returns True on success."""
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
             r = await client.post(
                 f"{_API_BASE}/api/generate",
                 json={"prompt": prompt, "source": "self_timer", "user_id": user_id},
-                headers=service_headers(),  # the timer acts for its owner (P120)
+                # the timer acts for its owner (P120), and carries the origin it was set under (s06 R12-1)
+                headers={**service_headers(), "X-KTSB-Origin": origin or access.current().origin},
             )
             if r.status_code >= 400:
                 raise ValueError(f"HTTP {r.status_code}")
@@ -413,7 +425,7 @@ def _save_action_queue(queue: list[dict[str, Any]]) -> None:
         _log("action_queue_save_error", error=str(e))
 
 
-def _enqueue_llm_task(timer_id: str, prompt: str, user_id: str) -> None:
+def _enqueue_llm_task(timer_id: str, prompt: str, user_id: str, origin: str = "") -> None:
     """Put an LLM task in the retry queue after a failed direct attempt."""
     queue = _load_action_queue()
     # 30 s grace period — the worker polls every 30 s, the first retry happens right away
@@ -422,6 +434,7 @@ def _enqueue_llm_task(timer_id: str, prompt: str, user_id: str) -> None:
         "timer_id": timer_id,
         "prompt": prompt,
         "user_id": user_id,
+        "origin": origin or access.current().origin,
         "retries": 1,  # the direct attempt counts as attempt 0
         "max_retries": 5,
         "next_retry": datetime.now(UTC).isoformat(),  # straks
@@ -451,7 +464,8 @@ async def _process_action_queue() -> None:
             updated.append(entry)
             continue
 
-        success = await _deliver_llm(entry["timer_id"], entry["prompt"], entry["user_id"])
+        success = await _deliver_llm(entry["timer_id"], entry["prompt"], entry["user_id"],
+                                     entry.get("origin") or access.ORIGIN_HOUSE)
 
         if success:
             _log(
@@ -522,6 +536,12 @@ async def start_action_queue_worker() -> None:
 
 
 async def _fire(timer_id: str, timer_info: dict[str, Any]):
+    """A firing timer, in its own access scope: the owner's context lives only for this one firing (s06 R11)."""
+    with access.scope():
+        return await _fire_as_owner(timer_id, timer_info)
+
+
+async def _fire_as_owner(timer_id: str, timer_info: dict[str, Any]):
     """
     Dispatcher for a firing timer.
     Phase 2: dispatch on action + notify_via.
@@ -535,6 +555,9 @@ async def _fire(timer_id: str, timer_info: dict[str, Any]):
     fires_at = local_from_ts(timer_info.get("fires_at_ts", 0))
     user_id = timer_info.get("user_id", "global")
     rid = f"rid-timer-{int(time.time() * 1000)}"
+    # the owner, as of today, with the origin the timer was set under (a timer from before has none: house)
+    access.enter(access.make(rid=rid, user_id=user_id, network="local", source="timer",
+                             origin=timer_info.get("origin") or access.ORIGIN_HOUSE))
 
     _log(
         "timer_fired",
@@ -556,9 +579,9 @@ async def _fire(timer_id: str, timer_info: dict[str, Any]):
 
         elif action == "llm_task":
             prompt = timer_info.get("prompt", "")
-            success = await _deliver_llm(timer_id, prompt, user_id)
+            success = await _deliver_llm(timer_id, prompt, user_id, access.current().origin)
             if not success:
-                _enqueue_llm_task(timer_id, prompt, user_id)
+                _enqueue_llm_task(timer_id, prompt, user_id, access.current().origin)
 
         # action == "none": no action, delivery only
 
@@ -749,6 +772,7 @@ def set_timer(
         await asyncio.sleep(d)
         await _fire(tid, info)
 
+    timer_info["origin"] = access.current().origin  # the strictest origin it was set under (s06 R12-1)
     task = asyncio.create_task(_delayed())
     timer_info["task"] = task
     _timers[timer_id] = timer_info
@@ -789,9 +813,21 @@ def set_timer(
                         where=t("rcpt_timer_where", lang), who=receipt_who, lang=lang)
 
 
+_SHARED_OWNERS = frozenset({None, "", "global", "global_user"})  # a household timer: anyone in the house may cancel it
+
+
+def _may_cancel(owner: str | None) -> bool:
+    ctx = access.current()
+    if ctx.role == "admin" or (owner and owner == ctx.user_id):
+        return True
+    return owner in _SHARED_OWNERS and ctx.role not in ("stranger", "kare") and bool(ctx.user_id)
+
+
 def cancel_timer(timer_id: str, lang: str = "nb") -> str:
     if timer_id not in _timers:
         return t("timer_not_found", lang, timer_id=timer_id)
+    if not _may_cancel(_timers[timer_id].get("user_id")):  # only the owner (or an admin) — P120-u01
+        return t("gate_timer_owner", lang, timer_id=timer_id)
     info = _timers.pop(timer_id)
     info["task"].cancel()
     _persist_timers()

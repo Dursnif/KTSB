@@ -111,11 +111,11 @@
           },
           "lat": {
             "label": "Latitude",
-            "hint": "GPS latitude (e.g. 62.21652)"
+            "hint": "GPS latitude (e.g. 48.86)"
           },
           "lon": {
             "label": "Longitude",
-            "hint": "GPS longitude (e.g. 5.64304)"
+            "hint": "GPS longitude (e.g. 2.29)"
           },
           "timezone": {
             "label": "Timezone",
@@ -147,6 +147,14 @@
         "trusted_proxies_hint": "Only these may state the client's address (X-Forwarded-For). IP, subnet or host name, comma-separated. Default: caddy, 127.0.0.1, ::1. Add your own reverse proxy here.",
         "api_docs_label": "API documentation",
         "api_docs_hint": "Opens /docs, /redoc and /openapi.json. Off by default — the map of every endpoint is useful to an attacker."
+      },
+      "network_unseen": {
+        "title": "At home or not?",
+        "description": "KTSB cannot see where connections come from on this machine. This is common on Windows and Mac, where everything comes in through Docker.",
+        "label": "Treat them as",
+        "hint": "«Not at home» is safest: everyone logs in with their own PIN, and users who may only use KTSB at home cannot get in. «At home» is simplest, but then someone coming in from outside (for example through a port opened in the router) is treated as if they were at home too.",
+        "not_home": "Not at home (recommended)",
+        "home": "At home"
       },
       "logs": {
         "title": "Logs and data",
@@ -306,6 +314,7 @@
       "provider_hint": "What type of LLM service",
       "base_url_hint_ollama": "Local Ollama URL (e.g. http://127.0.0.1:11441)",
       "base_url_hint_api": "API endpoint (e.g. https://integrate.api.nvidia.com/v1)",
+      "base_url_hint_vllm": "vLLM address without /v1 (e.g. http://127.0.0.1:8000)",
       "api_key_label": "API key",
       "api_key_set_hint": "Set ({{masked}}) — type new to update",
       "api_key_unset_hint": "Not set — required for this provider",
@@ -1131,6 +1140,10 @@
             "label": "Claimed action without a call",
             "desc": "Kåre says he switched on a light, set a timer, asked Mechanic, marked something resolved etc., but no such action with the tool ran."
           },
+          "unsourced_fact": {
+            "label": "Facts without a source",
+            "desc": "The answer states a year, a number or a name as fact, in a turn where no source was used (the library's «no source» answer does not count), and without saying how sure it is or that it may be out of date. Shadow: counts hits, changes nothing, never stores the answer's text."
+          },
           "visual_claim_no_image": {
             "label": "Sees without an image",
             "desc": "The answer says Kåre sees something while code knows no image reached him in this turn (neither the user's own nor one from an image tool). Shadow: counts hits, changes nothing, never stores the answer's text."
@@ -1300,10 +1313,10 @@
       "builtin_warning": "Downloads approx. 10 GB on first startup.",
       "builtin_note_title": "Make sure COMPOSE_PROFILES includes \"ollama\"",
       "builtin_note_body": "The default .env.example has this configured. Run setup.sh to confirm the setup, then docker compose up -d.",
-      "external_label": "External LLM server",
-      "external_hint": "You have Ollama, vLLM or a cloud API running elsewhere.",
-      "external_url_label": "LLM server URL",
-      "external_url_hint": "Compatible with Ollama and OpenAI API (vLLM, LM Studio, etc.)",
+      "external_label": "Ollama on another machine",
+      "external_hint": "You run Ollama somewhere else. vLLM or a cloud API are set per role under Settings → LLM / Models afterwards.",
+      "external_url_label": "Ollama server address",
+      "external_url_hint": "E.g. http://192.168.1.20:11434 — this step sets the Ollama roles only.",
       "save_continue": "Save and continue",
       "skip": "Skip",
       "error_save": "Could not save LLM source."
@@ -1332,7 +1345,8 @@
       "services": "Services",
       "skipped": "skipped",
       "failed": "failed",
-      "ok_short": "ok"
+      "ok_short": "ok",
+      "stopped_on_purpose": "stopped on purpose"
     },
     "test_run": {
       "title": "Test run",
@@ -1350,6 +1364,7 @@
       "loading": "Loading service list…",
       "restarting": "Starting…",
       "restarted": "Restarted ✓",
+      "not_ready": "Started, but not answering yet",
       "restart": "Restart",
       "error": "Error",
       "not_created": "Not started (outside the selected distribution profile)",
@@ -1538,6 +1553,7 @@
       "running": "Updating to {{version}} …",
       "restarting": "KTSB is restarting — this page reconnects by itself.",
       "done": "Updated to {{version}}.",
+      "updated_on": "Updated to {{version}} {{date}}.",
       "reload": "Reload the page",
       "rolled_back": "The update failed, and KTSB has been put back to {{version}}.",
       "failed": "The update did not go ahead. Nothing was changed.",
@@ -1551,6 +1567,7 @@
       "err_busy": "An update is already running.",
       "err_no_home": "This install folder is not set up for updates from the GUI. Run setup.sh (Linux/macOS) or setup.ps1 (Windows) once in the install folder, then «docker compose up -d».",
       "err_no_compose": "The update service cannot find the install folder. Run setup.sh / setup.ps1 once more, then «docker compose up -d».",
+      "err_moved_install": "This KTSB folder was moved or copied, and the update service still points at the old folder. Run setup.sh / setup.ps1 once in this folder, then «docker compose up -d».",
       "err_no_docker_socket": "The update service has no access to Docker.",
       "err_save_point_failed": "Could not save the backup point before the update. Nothing was changed.",
       "err_updater_unreachable": "The update service is not answering.",
@@ -1617,9 +1634,16 @@
       "admin": "Admin",
       "household": "Household",
       "stranger": "Stranger"
+    },
+    "net_unseen": {
+      "title": "KTSB cannot see where connections come from on this machine",
+      "body": "Everyone is treated as at home now, as before the update. Choose whether that is how you want it.",
+      "choose": "Choose here",
+      "close": "Close"
     }
   },
   "login": {
+    "first_login_hint": "First time? Log in as «admin» with the one-time code setup showed you. You also find it in the window/terminal where you started KTSB (or with `docker compose logs kaare-api`), and in the file state/users/first_login_code. Then you choose your own PIN.",
     "title": "Kåre",
     "subtitle": "Log in to continue",
     "reauth_subtitle": "Service was restarted. Enter your PIN to restore your history.",
@@ -3259,7 +3283,7 @@
       "title": "SSH nodes",
       "body": "SSH nodes are machines on the network that Kåre can run commands on. Configure here, use via the «ssh_kommando» tool in chat.",
       "item_1": "Node type: Linux/standard SSH (port 22, optional user) or HA OS (port 2222, root, only ha-commands allowed).",
-      "item_2": "Allow sudo — Enable per node and add exactly which sudo commands are allowed. Only listed commands are accepted. Without your own sudo commands Mechanic can only read; a sudo command you add here may run even if it changes something (but never chained with ; && $( >).",
+      "item_2": "Allow sudo — Turn on per node and add exactly which sudo commands are allowed. Only whole, listed commands are accepted – no extra arguments. With the switch OFF no sudo runs on the node, even if the list has commands. Without your own sudo commands Mechanic can only read; a sudo command you add here may run even if it changes something (but never chained with ; && $( >).",
       "item_3": "Test connection — Click the button to verify the SSH connection directly in the GUI."
     },
     "verktoy_timer": {

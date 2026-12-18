@@ -26,6 +26,9 @@ from kaare_core.memory.short_term import ShortTermMemory, STMRegistry
 from kaare_core.users import frigate_consent
 from kaare_core.users import store as ustore
 
+# The household this test describes has Frigate's heavy modules (m4–m6) on; the shipped template has them off.
+pytestmark = pytest.mark.frigate_household
+
 UTC = ZoneInfo("UTC")
 T0 = 1_793_143_388.0  # 2026-10-27 23:23 UTC (the tests run the household clock in UTC)
 DAY = 86400

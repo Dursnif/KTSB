@@ -23,13 +23,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from kaare_core import receipts
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 from kaare_core.users import frigate_consent
 from kaare_core.weights import model
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path("/kaare/state/memory/weights.db")
+DB_PATH = ktsb_root() / "state/memory/weights.db"
 SUBJECT_KINDS = ("sensor", "belief", "person_fact", "baseline", "rule", "wondering", "topic", "chat_answers", "event",
                  "asking", "thing_pair")
 FLUSH_BATCH = 50
@@ -110,7 +111,8 @@ def _subject(subject) -> tuple[str, str, str]:
 
 
 def _opted_out(about) -> bool:
-    """Fail closed: when consent cannot be read, `untracked_faces()` keeps the last known set."""
+    """Fail closed (`frigate_consent.is_untracked`): until consent has been read once in this process every name counts as
+    opted out; after one good read a DB error keeps the last good set."""
     if not about:
         return False
     names = about if isinstance(about, (list, tuple, set, frozenset)) else [about]

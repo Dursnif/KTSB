@@ -61,7 +61,7 @@ def test_mqtt_opted_out_face_is_anonymous(household, mqtt_capture, sub_label):
     _run_mqtt(_mqtt_end_event("person", sub_label))
     message, extra = logged[0]
     assert "Userb" not in message and "userb" not in message.lower()
-    assert extra["sub_label"] is None and extra["sub_label_score"] is None
+    assert extra["name_claimed"] is False  # DT05 M1: the log carries no name field, only whether one was claimed
     assert extra["label"] == "person"  # the event is kept
     assert hooked[0]["sub_label"] is None and hooked[0]["sub_label_score"] is None
 
@@ -69,14 +69,14 @@ def test_mqtt_opted_out_face_is_anonymous(household, mqtt_capture, sub_label):
 def test_mqtt_opted_in_face_untouched(household, mqtt_capture):
     logged, hooked = mqtt_capture
     _run_mqtt(_mqtt_end_event("person", ["Userone", 0.91]))
-    assert logged[0][1]["sub_label"] == "Userone"
+    assert logged[0][1]["name_claimed"] is True and "Userone" not in str(logged[0])  # DT05 M1: never the name in the log
     assert hooked[0]["sub_label"] == "Userone" and hooked[0]["sub_label_score"] == 0.91
 
 
 def test_mqtt_car_plate_untouched(household, mqtt_capture):
     logged, hooked = mqtt_capture
     _run_mqtt(_mqtt_end_event("car", ["AB12345", 0.88]))
-    assert logged[0][1]["sub_label"] == "AB12345"
+    assert logged[0][1]["name_claimed"] is True and "AB12345" not in str(logged[0])  # DT05 M1
     assert hooked[0]["sub_label"] == "AB12345"
 
 
@@ -84,7 +84,7 @@ def test_unlinked_face_untouched(household, mqtt_capture):
     """A Frigate face nobody in KTSB is linked to is not anyone's opt-out."""
     logged, _ = mqtt_capture
     _run_mqtt(_mqtt_end_event("person", ["Tove", 0.9]))
-    assert logged[0][1]["sub_label"] == "Tove"
+    assert logged[0][1]["name_claimed"] is True and "Tove" not in str(logged[0])  # DT05 M1
 
 
 class _FakeResponse:
@@ -151,4 +151,4 @@ def test_opt_back_in_restores_name(household, mqtt_capture):
     store.set_frigate_tracking("userb", True)
     frigate_consent.invalidate()
     _run_mqtt(_mqtt_end_event("person", ["Userb", 0.9]))
-    assert logged[0][1]["sub_label"] == "Userb"
+    assert logged[0][1]["name_claimed"] is True and "Userb" not in str(logged[0])  # DT05 M1: opted back in = a claim again

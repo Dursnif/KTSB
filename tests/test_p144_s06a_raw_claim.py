@@ -68,7 +68,7 @@ def test_raw_claim_reaches_frigate_user_hook_only(household, capture):
     assert ev["sub_label"] is None
     # the log and the other hooks never see the name
     message, extra = logged[0]
-    assert "Person B" not in message and extra["sub_label"] is None
+    assert "Person B" not in message and extra["name_claimed"] is False  # DT05 M1: no name field in the log
     assert other[0]["sub_label"] is None and other[0]["sub_label_score"] is None
 
 

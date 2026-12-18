@@ -25,6 +25,9 @@ configs/ha_token.env
 configs/llm_keys.env
 configs/plex.env
 configs/mqtt.env
+# GUI change history: pre-migrate snapshots of every .env and settings.yaml (N54)
+configs/.history/
+**/*.env
 
 # Large model files (stored on disk, not in image)
 models/

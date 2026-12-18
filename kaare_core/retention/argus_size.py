@@ -35,6 +35,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.models import DatetimeRange, FieldCondition, Filter, OrderBy, PointIdsList
 
 from kaare_core import config, config_store, receipts
+from kaare_core.paths import ktsb_root
 from kaare_core.retention.engine import day_bounds, local_day
 from kaare_core.storage import sqlite_files
 
@@ -43,7 +44,7 @@ log = logging.getLogger(__name__)
 COLLECTION = "argus_events"
 ARGUS_DEFAULT_MB = 2048  # the light default for a stranger (rule 24); the house sets its own in the GUI
 ARGUS_MAX_MB = 10_000_000  # 10 TB — a sanity bound on what the GUI accepts, not a recommendation
-ROLLUP_DB = Path("/kaare/state/argus/rollup.db")  # read per call (tests redirect it)
+ROLLUP_DB = ktsb_root() / "state/argus/rollup.db"  # read per call (tests redirect it)
 NOTABLE_LEVELS = ("warning", "error", "critical")
 NOTABLE_MAX_CHARS = 2000
 FALLBACK_POINT_BYTES = 4096 + 512  # 1024-dim float32 vector + a typical payload

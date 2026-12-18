@@ -27,10 +27,12 @@ from typing import Literal
 
 import yaml
 
+from kaare_core.paths import ktsb_root
+
 _log = logging.getLogger(__name__)
 
-_IMAGES_ROOT = Path("/kaare/state/images")
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_IMAGES_ROOT = ktsb_root() / "state/images"
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 
 _DEFAULT_MAX_COUNT = 500
 _DEFAULT_MAX_MB = 200
@@ -136,7 +138,7 @@ def find_image_any(image_id: str) -> Path | None:
     if found:
         return found
     safe_id = "".join(c for c in _IMAGE_ID_FOLDER_PREFIX_RE.sub("", image_id) if c.isalnum() or c in "_-")
-    legacy = Path("/kaare/state/generated_images") / f"{safe_id}.png"  # old state/generated_images/ directory
+    legacy = ktsb_root() / "state/generated_images" / f"{safe_id}.png"  # old state/generated_images/ directory
     return legacy if safe_id and legacy.is_file() else None
 
 

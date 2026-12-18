@@ -28,7 +28,7 @@ try:
 except ImportError:
     _HAS_TRANSFORMERS = False
 
-_KAARE_BASE = Path("/kaare")
+_KAARE_BASE = Path(__file__).resolve().parents[2]  # this service runs without kaare_core
 _MODEL_CACHE_DIR = _KAARE_BASE / "services" / "inner_voices" / "ov_cache"
 _CPU_THREADS = 12
 

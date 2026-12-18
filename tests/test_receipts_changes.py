@@ -69,7 +69,8 @@ def test_lesson_world_and_self_image(stores):
 
 
 def test_profile_observation_delete_has_no_content(stores, monkeypatch):
-    monkeypatch.setattr(executor_personality, "delete_observation_fragment", lambda uid, frag: (True, 1))
+    # the executor names the removed lines by id now (BUG-log 2026-12-07); the point of this test is unchanged
+    monkeypatch.setattr(executor_personality, "delete_observation_lines", lambda uid, frag: ["obs-0123456789"])
     out = _run("user_profile", {"action": "delete", "fragment": SECRET})
     assert receipts.parse(out)[0]["kind"] == "observation_removed" and SECRET not in _receipt_line(out)
 
@@ -91,3 +92,14 @@ def test_outside_a_tool_call_nothing_changes(stores):
     lister.kare_note_add("x y z noe", lang="nb")
     item = lister._read(lister._KARE_PATH)[0]
     assert receipts.parse(lister.kare_note_done(item["id"])) == []
+
+
+def test_world_delete_says_retired_not_deleted(stores):
+    # N54 B2 (BUG-log 2026-11-20): `delete` only retires the fact (row kept, valid_until set) — the receipt and the tool
+    # text must say so, never «slettet» (the butler keeps memory; a receipt is the code's truth)
+    _run("world", {"action": "add", "category": "Notater", "text": SECRET})
+    out = _run("world", {"action": "delete", "fragment": "4711"})
+    assert receipts.parse(out)[0]["kind"] == "world_removed"
+    assert "slettet" not in out and "trukket tilbake" in _receipt_line(out)
+    rows = list(ks.find_facts("world", "4711"))  # active facts only
+    assert rows == []

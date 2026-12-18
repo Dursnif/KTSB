@@ -62,7 +62,8 @@ def _pic(d, *ids):
 
 def test_normal_user_sees_only_own_question_events(snaps):
     _store(_ev("mine", NOW - H, sensors=_sensors("Person A", [("det_x", "user_a")])),
-           _ev("other", NOW - H, ref="user_b", sensors=_sensors("Person B", [("det_x", "user_b")])))
+           # N54: another moment — the same camera at the same time would be two people, never a question
+           _ev("other", NOW - 2 * H, ref="user_b", sensors=_sensors("Person B", [("det_x", "user_b")])))
     _pic(snaps, "mine", "other", "not_in_store")
     assert _status("mine", _user("user_a")) == 200
     assert _status("other", _user("user_a")) == 403
@@ -147,3 +148,10 @@ def test_chat_question_text_uses_cached_name_and_never_fetches(names, monkeypatc
     assert "Fra Frigate" in query._camera_text("cam_fr", None, {"cam_fr": {"display_name": "cam_fr"}}, "nb")
     monkeypatch.setattr(frigate_adapter, "_friendly_ts", 0.0)
     assert "cam_zz" in query._camera_text("cam_zz", None, {}, "nb")
+
+
+@pytest.fixture(autouse=True)
+def _events_have_pictures(monkeypatch):
+    """DT05-s02: a question is offered only with a kept picture. These tests are about other rules, so their events
+    count as pictured (the picture filter itself: tests/test_dt05_s02_no_picture.py)."""
+    monkeypatch.setattr(questions.frigate_store, "has_snapshot", lambda _event_id: True)

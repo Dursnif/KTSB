@@ -325,7 +325,7 @@ def main():
         print(err("No PIN given (--pin or $KAARE_TEST_PIN)."))
         sys.exit(1)
 
-    run_dir = Path("/kaare/logs/e2e_gui_test") / datetime.now().strftime("%Y%m%d_%H%M%S")
+    run_dir = Path(__file__).resolve().parents[1] / "logs/e2e_gui_test" / datetime.now().strftime("%Y%m%d_%H%M%S")
     shots_dir = run_dir / "screenshots"
     shots_dir.mkdir(parents=True, exist_ok=True)
 

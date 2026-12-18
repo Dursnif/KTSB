@@ -254,6 +254,8 @@ def test_search_results_on_official_host_become_official(monkeypatch):
     [
         (["steps", " stairs ", ""], ["steps", "stairs"]),
         ("steps, stairs", ["steps", "stairs"]),
+        # the live form: vLLM hands the model's array over as a JSON string (tool_calls.log, 40 calls)
+        ('["garn", "tillatelse"]', ["garn", "tillatelse"]),
         (None, []),
         (5, []),
     ],

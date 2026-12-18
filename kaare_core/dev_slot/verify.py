@@ -20,15 +20,15 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 
 from adapters import frigate_adapter
 from kaare_core.domain import frigate_store as camera_cards
 from kaare_core.frigate_user import store as frigate_db
 from kaare_core.memory import learning_store
+from kaare_core.paths import ktsb_root
 from kaare_core.tools import trace_reader
 
-FRIGATE_LOG = Path("/kaare/logs/frigate_analysis.log")
+FRIGATE_LOG = ktsb_root() / "logs/frigate_analysis.log"
 
 _REF_RE = re.compile(r"^(tool|trace|inbox|frigate):(.+)$")
 _EVIDENCE_MAX = 4000  # chars of resolved evidence handed to the 9B verifier per claim

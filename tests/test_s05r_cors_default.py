@@ -26,7 +26,8 @@ def test_template_has_no_active_cors_key_and_code_gives_same_host():
 
 def test_step_removes_exactly_the_default():
     step = next(s for s in cm.STEPS if s.name == "cors_default_in_code")
-    assert step.filename == "settings.yaml" and step.number == cm.LATEST
+    # was «== cm.LATEST»: step 14 was the last step; P120-u01 E6 added step 15 after it
+    assert step.filename == "settings.yaml" and step.number == 14 <= cm.LATEST
     data = {"cors_origins": ["same-host"], "other": 1}
     assert step.fn(data, {})
     assert "cors_origins" not in data and data["other"] == 1

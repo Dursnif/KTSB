@@ -51,7 +51,8 @@ def test_other_label_one_get_and_unselected_nothing(snaps):
     assert gets == [("e2", pipe.L3_SNAPSHOT_HEIGHT)] and (d / "e2.jpg").exists()
     assert not _keep("e3", "car", False, None, None, True)
     assert gets == [("e2", pipe.L3_SNAPSHOT_HEIGHT)] and not (d / "e3.jpg").exists()
-    assert not _keep("e4", "person", True, b"frame", "recording", True)  # a recording frame is not the event snapshot
+    # DT05-s02 (owner 2026-12-11): the recording frame the pipe analysed IS kept — it is the only picture the tile has
+    assert _keep("e4", "person", True, b"frame", "recording", True) and (d / "e4.jpg").exists()
 
 
 def test_cap_zero_keeps_nothing_and_rotation_is_throttled(snaps, monkeypatch):

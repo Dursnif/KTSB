@@ -27,3 +27,10 @@ def test_confirm_receipt(monkeypatch):
 
 def test_nothing_marked_no_receipt(monkeypatch):
     assert receipts.parse(_confirm(monkeypatch, 0, [99])) == []
+
+
+def test_confirm_accepts_string_id_forms(monkeypatch):
+    """`ids` arrives as a JSON string live ('[102, 106]'); quoted or space-separated forms must mark the same rows."""
+    for ids in ("[11, 12]", '["11", "12"]', "11 12", "11, 12"):
+        out = _confirm(monkeypatch, 2, ids)
+        assert receipts.parse(out) == [{"kind": "memory_verdict", "ref": "interactions:11,12"}], ids

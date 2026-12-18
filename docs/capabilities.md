@@ -74,8 +74,8 @@ optional voice output on any speaker on the network.
 
 **Where:** Any user message; aliases configured on the **Rooms and aliases** page (admin menu)
 
-The main agent connects to Home Assistant and can control anything HA knows about: lights, locks,
-thermostats, covers, media players, scenes, and scripts.
+The main agent connects to Home Assistant and can control lights, switches, fans,
+thermostats, covers (open and close), media players, scenes and scripts.
 
 **How it works:**
 1. User says something like *"dim the bedroom lights to 30%"*
@@ -438,7 +438,7 @@ its own timeout; a failure or timeout in one step does not stop the steps after 
 
 `kaare_night_sequence.py` runs configurable retention rules before anything else:
 - Deletes conversations (`interactions`) and episodes older than the set number of days
-  (0 = keep forever, the default), and thought history (`think_cache`) older than 30 days
+  (0 = keep forever, the default), and keeps thought history (`think_cache`) within a size limit (20 MB by default), oldest first
 - Limits are set in Settings → General → Logs and data (Expert)
 
 ### Step 1 — Memory compression (up to 60 min)
@@ -450,7 +450,7 @@ its own timeout; a failure or timeout in one step does not stop the steps after 
 3. Stores each episode in SQLite and indexes it in Qdrant for semantic search
 4. Compresses yesterday's STM into a daily summary
 5. Ingests Jing's accumulated thought fragments into the global episode stream (batches of 30)
-6. Cleans up Argus events older than 30 days from Qdrant
+6. Keeps Argus events in Qdrant within their size limit (2 GB by default), oldest days first
 7. Recomputes the Frigate anomaly baseline (see section 4) from the last 28 days of history
 
 Result: tomorrow's semantic search includes today's conversations.
@@ -1338,7 +1338,6 @@ you enter yourself; they are not listed.)
 | A request for each page found (user agent names KTSB, its version and the project page) | The websites in the results | **Default on**, with web search | As for web search |
 | The name of the organisation or product asked about | Wikidata, then that organisation's own website | **Default on**, when a web search is about a named subject | As for web search |
 | Your location (latitude and longitude); a place name you ask about | The weather service (met.no by default); OpenStreetMap's place search for named places | **Default on**, when someone asks about the weather | Remove `get_weather` from roles on the Users page |
-| Your IP address and browser details (a font request) | Google Fonts | **Default on**, whenever someone opens the web interface | — not switchable yet; the next release ships the fonts with KTSB |
 | A request for the list of releases | GitHub | **Default on**, when an admin opens the Maintenance page on an updatable Docker install (at most every 6 hours) | — (the request carries no user data) |
 | Downloads of the speech-to-text model and a Piper voice | Hugging Face | **Default on** with the `full` profile, on the first start of the voice service; without `full` only when speech is first used | Leave `full` out of `COMPOSE_PROFILES` and do not use speech |
 | Your location | Kartverket or Stormglass (tides) | Only when tides are switched on | Settings → Web Search & Weather |

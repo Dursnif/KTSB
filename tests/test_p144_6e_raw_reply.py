@@ -11,10 +11,15 @@ Fakes only (tmp DBs, fake LLM, fake Frigate)."""
 
 import json
 
+import pytest
+
 from kaare_core.frigate_user import store as fstore
 from tests import test_p144_s06a_pipe as s06a
 from tests import test_p144_s07_retention as s07
 from tests import test_p144_s25_frames_step as s25
+
+# The household this test describes has Frigate's heavy modules (m4–m6) on; the shipped template has them off.
+pytestmark = pytest.mark.frigate_household
 
 env = s06a.env
 _s04_db = s07._s04_db  # s07's `db` fixture builds on s04's

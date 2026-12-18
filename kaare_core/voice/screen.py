@@ -25,10 +25,12 @@ from pathlib import Path
 
 import yaml
 
+from kaare_core.paths import ktsb_root
+
 log = logging.getLogger(__name__)
 
-STATE_DIR = Path("/kaare/state/screens")
-SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+STATE_DIR = ktsb_root() / "state/screens"
+SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 
 DEFAULT_LIVE_MINUTES = 2.0  # D4 (owner decision 2026-11-16): 2 minutes by default
 MAX_LIVE_MINUTES = 240.0

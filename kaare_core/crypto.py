@@ -4,7 +4,7 @@ Cryptographic primitives for Kåre per-user privacy.
 Uses:
   - PyNaCl (libsodium): X25519 keypair, SealedBox (agent writes), SecretBox (session)
   - Argon2id (argon2-cffi): PIN → 32-byte key derivation
-  - mnemonic (BIP39): 12-word recovery seed phrase
+  - mnemonic (BIP39): 24-word recovery seed phrase (all 32 private-key bytes as entropy)
 
 Design:
   - Each personal user account gets an X25519 keypair at creation time
@@ -30,6 +30,8 @@ import nacl.utils
 from argon2.low_level import Type, hash_secret_raw
 from mnemonic import Mnemonic
 
+from kaare_core.paths import ktsb_root
+
 # --- Argon2id parameters (OWASP recommended for PIN derivation) ---
 _ARGON2_TIME_COST = 3
 _ARGON2_MEMORY_COST = 65536  # 64 MB
@@ -40,7 +42,7 @@ _ARGON2_SALT_LEN = 16
 _mnemo = Mnemonic("english")
 
 # --- System master key (P87 — unattended background access to per-user data) ---
-_SYSTEM_MASTER_KEY_PATH = Path("/kaare/state/system_master.key")
+_SYSTEM_MASTER_KEY_PATH = ktsb_root() / "state/system_master.key"
 _system_master_key_cache: bytes | None = None
 
 

@@ -5,7 +5,6 @@ import logging
 import os
 import re
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -13,10 +12,11 @@ import httpx
 import websockets
 import yaml
 
-from kaare_core import rooms
+from kaare_core import access, rooms, turn_lang
 from kaare_core.config import get_local_tz
 from kaare_core.config import get_service as _svc
 from kaare_core.ha import action_truth as truth
+from kaare_core.paths import ktsb_root
 from kaare_core.service_auth import service_headers
 from kaare_core.tools.i18n import _T, get_lang, t
 from kaare_core.voice import cast_client, channels, output_routing
@@ -24,9 +24,9 @@ from kaare_core.voice import volume as voice_volume
 
 log = logging.getLogger(__name__)
 
-_HA_TOKEN_PATH = Path("/kaare/configs/ha_token.env")
-_NODES_PATH = Path("/kaare/configs/nodes.yaml")
-_ALIASES_PATH = "/kaare/configs/aliases.yaml"
+_HA_TOKEN_PATH = ktsb_root() / "configs/ha_token.env"
+_NODES_PATH = ktsb_root() / "configs/nodes.yaml"
+_ALIASES_PATH = f"{ktsb_root()}/configs/aliases.yaml"
 
 HA_GATEWAY_URL = _svc("internal", "ha_gateway")
 
@@ -191,6 +191,10 @@ def _node_line(nid: str, cfg: dict, reg, kind: str, lang: str) -> str:
     parts = [f"- {cfg.get('description') or nid} — node:{nid} [{t('ha_node_kind', lang, what=', '.join(what))}]"]
     if kind == "floor":
         parts.append(reg.label_of_place(rooms.node_place(nid, nodes_path=_NODES_PATH, reg=reg)[0]))
+    # The location note the user wrote on the node in the GUI — shown like a thing's note (BUG-log 2026-11-26).
+    note = str(cfg.get("location_note") or "").strip()
+    if note:
+        parts.append(t("ha_thing_note", lang, note=note))
     if str(cfg.get("host") or "").strip() and _has_remote(cfg):
         parts.append(t("ha_node_remote", lang, node=nid))
     # The node's own HA player, only as set in its config and only when HA has it — never a guess (FIX 2026-11-16:
@@ -453,7 +457,7 @@ def _load_aliases() -> dict:
 
 _LIGHT_ONLY_ACTIONS = {"set_level", "set_color_temp", "set_color"}
 _MEDIA_ACTIONS = set(truth.MEDIA_ACTIONS)  # P139 phase 1 — media_player only
-_VOICE_SETTINGS_PATH = Path("/kaare/configs/voice_settings.yaml")
+_VOICE_SETTINGS_PATH = ktsb_root() / "configs/voice_settings.yaml"
 # rid → (entity_id, ok, memory note) of a room/floor command; note = "" | "unconfirmed" | "not_found" (N26)
 _LOCATION_RESULTS: dict[str, list[tuple[str, bool, str]]] = {}
 
@@ -803,7 +807,7 @@ async def _apply_full(entity_id: str, action: str, params: dict) -> tuple[bool, 
                     "params": params,
                     "source": "kare-tool",
                 },
-                headers=service_headers(),
+                headers={**service_headers(), **access.headers()},  # the gateway decides again (P120-u01)
             )
             r.raise_for_status()
             data = r.json()
@@ -875,7 +879,7 @@ async def _control_entity(
                     "params": params,
                     "source": "kare-tool",
                 },
-                headers=service_headers(),
+                headers={**service_headers(), **access.headers()},  # the gateway decides again (P120-u01)
             )
             r.raise_for_status()
             data = r.json()
@@ -1187,7 +1191,7 @@ async def _read_ha_status(entity_id: str, lang: str = "nb") -> str:
 
 
 async def dispatch(name: str, arguments: dict) -> str:
-    lang = get_lang(arguments.get("_user_id", "global"))
+    lang = turn_lang.of_args(arguments, get_lang)
 
     if name in ("ha_read", "les_ha"):
         action = arguments.get("action", "")

@@ -26,6 +26,9 @@ NET = {"local_subnets": ["192.168.0.0/24"], "vpn_subnet": "10.0.0.0/24", "truste
 def db(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "DB_PATH", tmp_path / "users.db")
     store.init_db()
+    # P120-u01 E7: a fresh install's admin now gets a one-time code. These tests are about installs from before E7,
+    # whose first admin still has the public 1234 — make the database look like one.
+    _sql(tmp_path / "users.db", "UPDATE users SET pin_hash=? WHERE username='admin'", (store.hash_pin("1234"),))
     return tmp_path / "users.db"
 
 

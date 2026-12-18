@@ -41,6 +41,7 @@ from kaare_core.users.auth import (
     end_session,
     get_all_last_seen,
     get_network_context,
+    is_unseen_source,
     is_user_online,
     login,
     require_admin,
@@ -71,7 +72,9 @@ _login_failures: dict[str, collections.deque] = {}
 
 
 def _fail_keys(ip: str, username: str | None) -> list[tuple[str, int]]:
-    keys = [(f"ip:{ip}", _LOGIN_FAIL_MAX_IP)]
+    # P120-u01 E6: where KTSB cannot see the source (every client shares the Docker gateway), an address counter would
+    # let one stranger lock the whole house out — only the account's own counter counts there.
+    keys = [] if is_unseen_source(ip) else [(f"ip:{ip}", _LOGIN_FAIL_MAX_IP)]
     if username:
         keys.append((f"user:{username.strip().lower()}", _LOGIN_FAIL_MAX_USER))
     return keys
@@ -173,13 +176,21 @@ def api_list_personalities(_u: dict = Depends(require_admin)):
 # ── Auth ───────────────────────────────────────────────────────────────────────
 
 
+@router.get("/auth/first_login")
+def api_first_login_pending():
+    """Public (P120-u01 E7): does the first admin still have to choose a PIN? Only this one bit — the login page shows
+    where the one-time code is then, and never otherwise."""
+    return {"pending": store.is_first_start_pin("admin")}
+
+
 @router.post("/auth/login")
 async def api_login(req: LoginRequest, request: Request):
     client_ip = _client_ip_of(request)
     _check_login_rate(client_ip, req.username)
-    # DT04-S05u: the first-start admin PIN (public: 1234) never expires, so it works only from the local network until
-    # it is changed — never over VPN or from outside.
-    if store.is_first_start_pin(req.username) and get_network_context(client_ip) != "local":
+    # DT04-S05u: the first-start admin PIN of an install from before P120-u01 E7 (public: 1234) never expires, so it
+    # works only from the local network until it is changed — never over VPN or from outside. A fresh install's one-time
+    # code (E7) is secret and works from any network.
+    if store.has_public_first_start_pin(req.username) and get_network_context(client_ip) != "local":
         _record_login_fail(client_ip, req.username)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -215,7 +226,7 @@ async def api_login(req: LoginRequest, request: Request):
 @router.post("/auth/logout")
 async def api_logout(payload: dict = Depends(require_auth)):
     """Revoke the session key from RAM on explicit logout."""
-    await end_session(payload["sub"])
+    await end_session(payload["sub"], payload)
     return {"ok": True}
 
 

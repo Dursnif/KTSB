@@ -161,3 +161,10 @@ def test_a_page_that_cannot_be_fetched_is_not_called_a_page_without_data(lib, mo
     monkeypatch.setattr(el.web_fetch, "fetch_raw", fetch_raw)
     out = asyncio.run(el._recipe("https://www.example.no/guess", {}, "en"))
     assert "No structured recipe" not in out and "https://www.example.no/guess" in out
+
+
+def test_one_ingredient_string_is_one_ingredient_not_letters():
+    # DT05 M5: a site that gives recipeIngredient as ONE string was split into single letters
+    r = rc.normalize({"name": "Vafler", "recipeIngredient": "3 dl mel", "recipeInstructions": "Rør."})
+    assert r["ingredients"] == ["3 dl mel"]
+    assert rc.normalize({"name": "X", "recipeIngredient": ["1 egg", "2 dl melk"]})["ingredients"] == ["1 egg", "2 dl melk"]

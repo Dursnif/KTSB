@@ -16,9 +16,10 @@ import yaml
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-SERVICES_PATH = Path("/kaare/configs/services.yaml")
-SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
-DEFAULT_MODELS_DIR = "/kaare/models"
+_ROOT = Path(__file__).resolve().parents[1]  # this service runs without kaare_core
+SERVICES_PATH = _ROOT / "configs/services.yaml"
+SETTINGS_PATH = _ROOT / "configs/settings.yaml"
+DEFAULT_MODELS_DIR = f"{_ROOT}/models"
 CHECK_INTERVAL = 300
 
 

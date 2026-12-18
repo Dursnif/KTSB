@@ -173,7 +173,7 @@ def test_voice_settings_template_is_generic_and_complete():
 
 def test_voice_bridge_reads_configs_not_its_own_folder():
     src = (ROOT / "services/voice/voice_bridge.py").read_text(encoding="utf-8")
-    assert 'ensure_config_file(Path("/kaare/configs/voice_settings.yaml"))' in src
+    assert 'ensure_config_file(ktsb_root() / "configs/voice_settings.yaml")' in src
     assert 'BASE_DIR / "configs" / "voice_settings.yaml"' not in src
     assert "serve_host" not in src and "BRIDGE_HOST" not in src
     assert 'return {"path": path}' in src  # browser gets a path, not the LAN address

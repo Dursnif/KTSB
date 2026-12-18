@@ -31,12 +31,14 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import tarfile
 import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -52,7 +54,9 @@ SIGNER_IDENTITY = (
     r"/\.github/workflows/build\.yml@refs/tags/v"
 )
 
-PROJECT = "kaare"
+# The compose project the install runs under: read from this container's own label (a release bundle runs as
+# «ktsb-docker-<version>», a clone as its folder name) — "kaare" only when Docker cannot say.
+PROJECT_FALLBACK = "kaare"
 SELF_SERVICE = "kaare-updater"
 API_URL = os.environ.get("KTSB_UPDATER_API_URL", "http://kaare-api:8000")
 
@@ -62,6 +66,7 @@ UPD_DIR = HOME / "state" / "updater"
 # The socket has its own mount (./state/updater → /run/ktsb-updater), so the API can reach it — and show why updates
 # are off — even when KTSB_HOME is missing.
 SOCK_PATH = Path("/run/ktsb-updater/updater.sock")
+DOCKER_SOCK = Path("/var/run/docker.sock")
 STATE_PATH = UPD_DIR / "state.json"
 PREV_DIR = UPD_DIR / "previous"
 STAGE_DIR = UPD_DIR / "staging"
@@ -240,9 +245,21 @@ def set_env_value(key: str, value: str) -> None:
             out.append(line)
     if not done:
         out.append(f"{key}={value}")
+    # DT05 (BUG-log 18.12 A): the updater runs as root — keep .env's owner and mode (a new one gets the install folder's
+    # owner), or the user's own setup.sh can no longer write it.
+    try:
+        before = path.stat() if path.exists() else None
+        owner = before or HOME.stat()
+    except OSError:
+        before = owner = None
     tmp = path.with_suffix(".tmp")
     tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
     os.replace(tmp, path)
+    with contextlib.suppress(OSError):
+        if before is not None:
+            os.chmod(path, stat.S_IMODE(before.st_mode))
+        if owner is not None:
+            os.chown(path, owner.st_uid, owner.st_gid)
 
 
 def current_version() -> str:
@@ -272,6 +289,8 @@ _PROBLEMS = {
     "no_home": "KTSB_HOME is not set — run setup.sh / setup.ps1 once in the install folder",
     "no_compose": "no docker-compose.yml at KTSB_HOME — the install folder is not mounted there",
     "no_docker_socket": "the Docker socket is not mounted",
+    "moved_install": "KTSB_HOME is not this install's folder (moved or copied; .env still names the old one) — run "
+    "setup.sh / setup.ps1 once in this folder, then «docker compose up -d»",
 }
 
 
@@ -290,15 +309,53 @@ def night_sequence_running() -> bool:
         return False
 
 
+def _home_is_this_install() -> bool:
+    """True when KTSB_HOME is the folder this updater was started from. The socket folder is mounted relatively
+    (./state/updater) and is always the install's own; KTSB_HOME comes from an absolute path in .env, which a moved or
+    copied folder still points at the OLD one (BUG-log 2026-12-17). A probe file with a fresh random name is written in
+    the socket folder and must be seen under KTSB_HOME/state/updater — a copied folder never carries a name made now.
+    The probe is removed again; any error counts as «not the same»."""
+    probe = SOCK_PATH.parent / f".install-probe-{uuid.uuid4().hex}"
+    try:
+        probe.write_text(f"{time.time()}\n", encoding="utf-8")
+        return (UPD_DIR / probe.name).is_file()
+    except OSError:
+        return False
+    finally:
+        with contextlib.suppress(OSError):
+            probe.unlink()
+
+
 def install_problem() -> str:
     """Problem code ('' when the install can be updated)."""
     if not os.environ.get("KTSB_HOME"):
         return "no_home"
+    if not _home_is_this_install():  # before no_compose: a vanished old folder comes back as an empty one (compose)
+        return "moved_install"
     if not (HOME / "docker-compose.yml").exists():
         return "no_compose"
-    if not Path("/var/run/docker.sock").exists():
+    if not DOCKER_SOCK.exists():
         return "no_docker_socket"
     return ""
+
+
+_project_cache: dict = {"name": None}
+
+
+def compose_project() -> str:
+    """The compose project this install runs under — this container's own `com.docker.compose.project` label."""
+    if _project_cache["name"]:
+        return _project_cache["name"]
+    try:
+        name = run(["docker", "inspect", socket.gethostname(), "--format",
+                    '{{index .Config.Labels "com.docker.compose.project"}}'], timeout=60).strip()
+    except UpdateError as e:
+        log.warning("compose project unknown (%s) — using %s", e, PROJECT_FALLBACK)
+        return PROJECT_FALLBACK
+    if not name or name == "<no value>":
+        return PROJECT_FALLBACK
+    _project_cache["name"] = name
+    return name
 
 
 # ── Releases ───────────────────────────────────────────────────────────────────
@@ -331,6 +388,11 @@ def list_releases() -> list[dict]:
         )
     out.sort(key=lambda r: parse_version(r["version"]), reverse=True)
     return out
+
+
+# The version the API's own image reports, passed with every check/update (DT04-S05v/S05x). Used only when .env holds
+# no readable version.
+_running_hint: dict = {"v": ""}
 
 
 def check(force: bool = False, running: str = "") -> dict:
@@ -415,11 +477,14 @@ def preflight(version: str) -> dict:
         raise UpdateError("the night sequence is running — try again when it has finished")
     if shutil.disk_usage(HOME).free < MIN_FREE_BYTES:
         raise UpdateError("less than 5 GB free disk space in the install folder")
-    cur = current_version()
+    hint = _running_hint["v"]
+    cur = current_version() or (hint if parse_version(hint) else "")
     target = parse_version(version)
     if not target:
         raise UpdateError(f"not a release version: {version!r}")
-    if parse_version(cur) and target <= parse_version(cur):
+    if not parse_version(cur):  # DT04-S05x: never pull blind — it could be the running version or older
+        raise UpdateError("cannot see which version is running — no update is started")
+    if target <= parse_version(cur):
         raise UpdateError(f"{version} is not newer than the running {cur}")
     rel = next((r for r in list_releases() if r["version"] == version), None)
     if not rel:
@@ -593,7 +658,7 @@ def repair_temp_named() -> None:
     """A compose recreate cut off mid-way leaves `<hex>_<name>` containers (P57 V3); recreate those services."""
     try:
         out = run(
-            ["docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={PROJECT}", "--format", "{{json .}}"],
+            ["docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={compose_project()}", "--format", "{{json .}}"],
             timeout=60,
         )
     except UpdateError as e:
@@ -626,7 +691,7 @@ def self_update_if_needed(version: str) -> None:
         return
     write_state(phase="self_update")
     step("self_update", "handing over to a helper that restarts the updater on the new version")
-    helper = f"{PROJECT}-updater-handoff"
+    helper = f"{compose_project()}-updater-handoff"
     with contextlib.suppress(UpdateError):
         run(["docker", "rm", "-f", helper], timeout=60)
     script = (
@@ -778,16 +843,22 @@ def handle(req: dict) -> dict:
             "can_rollback": (PREV_DIR / "docker-compose.yml").exists(),
             "state": read_state(),
         }
+    if "running" in req:
+        _running_hint["v"] = str(req.get("running") or "")
     if cmd == "check":
-        return check(force=bool(req.get("force")), running=str(req.get("running") or ""))
+        return check(force=bool(req.get("force")), running=_running_hint["v"])
     if cmd == "update":
         version = str(req.get("version", ""))
         if not parse_version(version):
             return {"ok": False, "error": "invalid version"}
+        if problem := install_problem():  # before anything is written under KTSB_HOME (a moved copy: the OLD folder)
+            return {"ok": False, "error": problem}
         if not _start_job(do_update, version):
             return {"ok": False, "error": "busy"}
         return {"ok": True, "started": version}
     if cmd == "rollback":
+        if problem := install_problem():  # same guard as update — a rollback writes state and runs compose in KTSB_HOME
+            return {"ok": False, "error": problem}
         if not (PREV_DIR / "docker-compose.yml").exists():
             return {"ok": False, "error": "nothing to roll back to"}
         if not _start_job(do_manual_rollback):
@@ -831,9 +902,18 @@ async def main() -> None:
         SOCK_PATH.unlink()
 
 
+def _log_file_allowed() -> bool:
+    """The log file lives in KTSB_HOME — only when the install can be updated: with any install problem the log goes to
+    stdout/stderr (`docker logs`) alone, so a moved copy never writes into the old folder and a vanished one stays empty
+    (BUG-log 2026-12-17). Checked before anything is written to KTSB_HOME."""
+    return install_problem() == ""
+
+
 def _setup_logging() -> None:
     handlers: list[logging.Handler] = [logging.StreamHandler()]
     with contextlib.suppress(Exception):
+        if not _log_file_allowed():
+            raise OSError("no log file outside this install's folder")
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
         handlers.append(logging.FileHandler(LOG_PATH, encoding="utf-8"))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)

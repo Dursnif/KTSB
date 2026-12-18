@@ -9,22 +9,23 @@ System roles (P120): household (user global_user) | stranger (user unknown_user)
 """
 
 import base64
+import contextlib
+import itertools
 import json
 import logging
+import os
 import secrets
 import sqlite3
+import time
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-
-import bcrypt
 
 from kaare_core.config import get_settings as _get_settings
-from kaare_core.crypto import derive_key_from_pin, encrypt_private_key, generate_salt
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path("/kaare/state/users/users.db")
+DB_PATH = ktsb_root() / "state/users/users.db"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -112,6 +113,7 @@ def init_db() -> None:
         conn.commit()
         _ensure_admin(conn)
         _heal_locked_out_first_admin(conn)
+        _replace_untouched_public_pin(conn)
         _ensure_system_identities(conn)
     finally:
         conn.close()
@@ -193,36 +195,105 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN frigate_expressions INTEGER NOT NULL DEFAULT 1")
 
 
+# P120-u01 E7: a fresh install's first admin login uses a one-time code — not the public 1234. setup.sh / setup.ps1 may
+# write it before the first start; otherwise the store makes it here. It stays in this file (mode 600, next to users.db)
+# until the first PIN change, and is logged once at first start — the two places the user is told to look.
+FIRST_LOGIN_CODE_NAME = "first_login_code"
+
+
+def _first_login_code_path():
+    return DB_PATH.parent / FIRST_LOGIN_CODE_NAME
+
+
+def _simple_pin(pin: str) -> bool:
+    """All-same or a plain ascending/descending run (the patterns validate_pin_strength refuses)."""
+    d = [int(c) for c in pin]
+    return (len(set(d)) == 1 or all(b - a == 1 for a, b in itertools.pairwise(d))
+            or all(a - b == 1 for a, b in itertools.pairwise(d)))
+
+
+def _valid_code(code: str) -> bool:
+    return len(code) == 6 and code.isdigit() and not _simple_pin(code)
+
+
+def _first_login_code() -> str:
+    """The code setup left, or a new random one written to the file (mode 600). Never raises."""
+    path = _first_login_code_path()
+    try:
+        given = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+    except OSError:
+        given = ""
+    if _valid_code(given):
+        return given
+    while True:
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        if _valid_code(code):
+            break
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # O_EXCL: two processes starting at once must end with ONE code in the file and the database — the one that
+        # loses the race reads the winner's code instead of writing its own over it.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(code + "\n")
+        os.chmod(path, 0o600)
+    except FileExistsError:
+        for _ in range(50):  # the winner may not have written its line yet
+            with contextlib.suppress(OSError):
+                given = path.read_text(encoding="utf-8").strip()
+                if _valid_code(given):
+                    return given
+            time.sleep(0.01)
+        logger.warning("[USERS] the first-login code file %s exists but holds no valid code", path)
+    except OSError as e:
+        logger.warning("[USERS] could not write the first-login code file %s: %s", path, e)
+    return code
+
+
+def forget_first_login_code() -> None:
+    """The first PIN change made the one-time code useless — remove its file. Never raises."""
+    with contextlib.suppress(OSError):
+        _first_login_code_path().unlink()
+
+
 def _ensure_admin(conn: sqlite3.Connection) -> None:
     """Oppretter standard admin-bruker hvis ingen brukere finnes."""
     count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     if count == 0:
+        code = _first_login_code()
         _create_user_conn(
             conn,
             username="admin",
             display_name="Administrator",
             role="admin",
-            pin="1234",
+            pin=code,
             avatar="🛡️",
             must_change_pin=True,
             # DT04-S05u: the first-start PIN never expires — an expired one locked a new install out for good (no
-            # other admin). It works only from the local network until it is changed (router_users login).
+            # other admin). It must be changed at the first login.
             pin_expires=False,
         )
 
         logging.getLogger(__name__).warning(
-            "Created default admin user (PIN: 1234). Change the PIN immediately!"
+            "First login: user admin, one-time code %s (also in %s) — you choose your own PIN right after.",
+            code, _first_login_code_path(),
         )
 
 
 # ── Hashing ────────────────────────────────────────────────────────────────────
 
 
+# bcrypt and kaare_core.crypto (nacl, argon2, mnemonic) are imported where they are used (R-KODE-32): the voice bridge
+# reads roles from this store in an environment that has neither (P120-u01) — reading a user is plain SQLite.
 def hash_pin(pin: str) -> str:
+    import bcrypt  # noqa: PLC0415 — lazy, see above
+
     return bcrypt.hashpw(pin.encode(), bcrypt.gensalt()).decode()
 
 
 def verify_pin(pin: str, pin_hash: str) -> bool:
+    import bcrypt  # noqa: PLC0415 — lazy, see above; outside the try: a missing package is never a silent «wrong PIN»
+
     try:
         return bcrypt.checkpw(pin.encode(), pin_hash.encode())
     except Exception:
@@ -594,9 +665,24 @@ def update_pin(username: str, new_pin: str) -> bool:
             (hash_pin(new_pin), username),
         )
         conn.commit()
-        return conn.execute("SELECT changes()").fetchone()[0] > 0
+        changed = conn.execute("SELECT changes()").fetchone()[0] > 0
     finally:
         conn.close()
+    if changed and username == "admin":
+        forget_first_login_code()  # E7: the one-time code is used up once the first admin has its own PIN
+    return changed
+
+
+def has_public_first_start_pin(username: str) -> bool:
+    """The first-start admin of an install from before E7: must change, no expiry, and still the public 1234."""
+    if not is_first_start_pin(username):
+        return False
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT pin_hash FROM users WHERE username=?", (username,)).fetchone()
+    finally:
+        conn.close()
+    return bool(row) and verify_pin("1234", row["pin_hash"])
 
 
 def is_first_start_pin(username: str) -> bool:
@@ -610,6 +696,25 @@ def is_first_start_pin(username: str) -> bool:
         return bool(row and row["must_change_pin"] and not row["pin_expires_at"])
     finally:
         conn.close()
+
+
+def _replace_untouched_public_pin(conn: sqlite3.Connection) -> None:
+    """P120-u01 E7: an install from before E7 whose built-in admin still has the untouched public first-start PIN 1234
+    (must change, no expiry — never used: the first login forces a new PIN) gets the one-time code too, logged once; 1234
+    stops working. Nobody is locked out (the code is in state/users/first_login_code and the start log). An admin who
+    chose a PIN, or a temporary PIN with an expiry, is left alone."""
+    row = conn.execute(
+        "SELECT pin_hash, must_change_pin, pin_expires_at FROM users WHERE username='admin' AND role='admin'"
+    ).fetchone()
+    if not row or not row["must_change_pin"] or row["pin_expires_at"] or not verify_pin("1234", row["pin_hash"]):
+        return
+    code = _first_login_code()
+    conn.execute("UPDATE users SET pin_hash=? WHERE username='admin'", (hash_pin(code),))
+    conn.commit()
+    logger.warning(
+        "First login: user admin, one-time code %s (also in %s) — the public PIN 1234 no longer works; you choose your "
+        "own PIN right after.", code, _first_login_code_path(),
+    )
 
 
 def _heal_locked_out_first_admin(conn: sqlite3.Connection) -> None:
@@ -681,6 +786,12 @@ def reencrypt_private_key(username: str, new_pin: str, current_private_key: byte
     if not kp:
         return False
     try:
+        from kaare_core.crypto import (  # noqa: PLC0415 — lazy
+            derive_key_from_pin,
+            encrypt_private_key,
+            generate_salt,
+        )
+
         new_salt = generate_salt()
         new_derived = derive_key_from_pin(new_pin, new_salt)
         new_encrypted = encrypt_private_key(current_private_key, new_derived)

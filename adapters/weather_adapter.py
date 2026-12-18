@@ -21,7 +21,6 @@ import os
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -29,13 +28,14 @@ import yaml
 
 from kaare_core.config import get_local_tz
 from kaare_core.config import get_service as _svc
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.executor_camera import describe_snapshot
 
 log = logging.getLogger(__name__)
 
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
-_WEATHER_ENV_PATH = Path("/kaare/configs/weather.env")
-_HA_TOKEN_PATH = Path("/kaare/configs/ha_token.env")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
+_WEATHER_ENV_PATH = ktsb_root() / "configs/weather.env"
+_HA_TOKEN_PATH = ktsb_root() / "configs/ha_token.env"
 _NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 _USER_AGENT = "Kaare-AI/1.0 github.com/kaare-ai"
 

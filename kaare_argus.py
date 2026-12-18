@@ -23,7 +23,7 @@ import logging
 import sys
 import uuid
 from collections import deque
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -31,7 +31,7 @@ import httpx
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PayloadSchemaType, PointStruct, VectorParams
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import yaml
 
 from kaare_core import receipts
@@ -39,6 +39,7 @@ from kaare_core.config import get_local_tz
 from kaare_core.config import get_qdrant_api_key as _qdrant_key
 from kaare_core.config import get_service as _svc
 from kaare_core.frigate_user.digest_gate import DigestHold
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import rawlog
 from kaare_core.tools.i18n import get_lang, t
 
@@ -55,7 +56,7 @@ def _load_local_tz() -> ZoneInfo:
 def _load_camera_names() -> dict[str, str]:
     """Returns API name → friendly name map from services.yaml."""
     try:
-        cfg = yaml.safe_load(Path("/kaare/configs/services.yaml").read_text())
+        cfg = yaml.safe_load((ktsb_root() / "configs/services.yaml").read_text())
         return cfg.get("frigate", {}).get("camera_names", {})
     except Exception:
         return {}
@@ -63,7 +64,7 @@ def _load_camera_names() -> dict[str, str]:
 
 def _load_embedding_enabled() -> bool:
     try:
-        cfg = yaml.safe_load(Path("/kaare/configs/services.yaml").read_text())
+        cfg = yaml.safe_load((ktsb_root() / "configs/services.yaml").read_text())
         return bool(cfg.get("embedding", {}).get("enabled", True))
     except Exception:
         return True
@@ -84,42 +85,43 @@ MAX_ACTIVE_RIDS = 20_000
 RID_TIMEOUT_SECS = 30
 RAW_MAX_LEN = 2000  # tegn – avkorter store JSON-linjer i 'raw'-feltet
 
-STATE_PATH = Path("/kaare/state/argus/state.json")
-REPORT_PATH = Path("/kaare/state/argus/report.json")
-DIGEST_PATH = Path("/kaare/state/argus/digest.txt")
+STATE_PATH = ktsb_root() / "state/argus/state.json"
+REPORT_PATH = ktsb_root() / "state/argus/report.json"
+DIGEST_PATH = ktsb_root() / "state/argus/digest.txt"
 # Dev proposal #78 (confirmed 2026-10-22, built T32b 2026-11-12): HA service calls a house runs on a fixed timer
 # to read data (template sensors polling the forecast) are not events — they made Jang/Kåre note «kilde ukjent».
 _ROUTINE_SERVICE_CALLS = {("weather", "get_forecasts")}
 DIGEST_DEDUP_WINDOW = 50  # #78: an identical digest line (same minute, same text) is written once
-IDS_DIR = Path("/kaare/state/argus/ids")  # én .txt per måned med doc_ids
+IDS_DIR = ktsb_root() / "state/argus/ids"  # én .txt per måned med doc_ids
+DIGEST_MAX_AGE = timedelta(minutes=15)  # P170 B1: older lines (a catch-up after a stall) go to Qdrant, not the digest
 DIGEST_MAX = 200  # events kept in rolling digest for Jing
 
 # Logfiler med kilde-tag og standard subsystem
 LOG_SOURCES = [
-    {"path": Path("/kaare/logs/route_decisions.log"), "source": "kaare", "subsystem": "routing"},
-    {"path": Path("/kaare/logs/llm_calls.log"), "source": "kaare-llm", "subsystem": "llm"},
+    {"path": ktsb_root() / "logs/route_decisions.log", "source": "kaare", "subsystem": "routing"},
+    {"path": ktsb_root() / "logs/llm_calls.log", "source": "kaare-llm", "subsystem": "llm"},
     {
-        "path": Path("/kaare/logs/kaare_ha_gateway.log"),
+        "path": ktsb_root() / "logs/kaare_ha_gateway.log",
         "source": "kaare-ha-gateway",
         "subsystem": "ha",
     },
-    {"path": Path("/kaare/logs/kaare_tts_route.log"), "source": "kaare-tts", "subsystem": "stt"},
+    {"path": ktsb_root() / "logs/kaare_tts_route.log", "source": "kaare-tts", "subsystem": "stt"},
     {
-        "path": Path("/kaare/logs/metrics_requests.log"),
+        "path": ktsb_root() / "logs/metrics_requests.log",
         "source": "kaare-metrics",
         "subsystem": "metrics",
     },
     # P150: the two raw event streams are day segments in logs/raw/<stream>/ (kaare_core.storage.rawlog) — Argus keeps its
     # own {segment, offset} under the old file's key; retention of the raw archive never touches Argus' position.
     {
-        "path": Path("/kaare/logs/frigate_mqtt.log"),
+        "path": ktsb_root() / "logs/frigate_mqtt.log",
         "source": "frigate-mqtt",
         "subsystem": "frigate",
         "stream": "frigate_mqtt",
     },
-    {"path": Path("/kaare/logs/ha_events.log"), "source": "ha-events", "subsystem": "home", "stream": "ha_events"},
+    {"path": ktsb_root() / "logs/ha_events.log", "source": "ha-events", "subsystem": "home", "stream": "ha_events"},
     # P140: Plex listener — one line per started/paused/resumed/stopped/finished, never progress ticks
-    {"path": Path("/kaare/logs/plex_events.log"), "source": "plex-events", "subsystem": "media"},
+    {"path": ktsb_root() / "logs/plex_events.log", "source": "plex-events", "subsystem": "media"},
 ]
 
 _PLEX_STAGES = {"started", "paused", "resumed", "stopped", "finished"}
@@ -215,6 +217,13 @@ def inc(d: dict, key: str, n: int = 1):
     d[key] = d.get(key, 0) + n
 
 
+def fresh_for_digest(dt: datetime | None, now: datetime | None = None) -> bool:
+    """Jang reads the digest as «what is happening now»; an event older than DIGEST_MAX_AGE is history (P170 B1)."""
+    if dt is None:
+        return True
+    return (now or datetime.now(UTC)) - dt <= DIGEST_MAX_AGE
+
+
 def digest_add(hold: DigestHold, buffer, source: str, ev: dict, line: str, now: float | None = None) -> None:
     """One line for Jang's digest. Frigate lines go through the stationary hold (J3b); the Qdrant store is not touched
     here — every line is indexed as before."""
@@ -278,11 +287,11 @@ def is_noise(ev: dict, source: str) -> bool:
             return True
 
     # frigate-mqtt: detection_update = same object confirmed frame-by-frame — pure noise.
-    # Exception: keep updates where a face has been recognized (sub_label set).
+    # Exception: keep updates where Frigate claims a name (`name_claimed`; older lines: `sub_label` set).
     if (
         source == "frigate-mqtt"
         and ev.get("stage") == "detection_update"
-        and not ev.get("sub_label")
+        and not (ev.get("name_claimed") or ev.get("sub_label"))
     ):
         return True
 
@@ -397,19 +406,9 @@ def make_message(ev: dict, source: str) -> str:
         cam = _CAMERA_NAMES.get(cam_raw, cam_raw)
         lbl = ev.get("label", "?")
         pct = int(float(ev.get("score", 0)) * 100)
-        name = ev.get("sub_label")
-        if name:
-            sl_score = ev.get("sub_label_score")
-            sl_pct = f" {int(float(sl_score) * 100)}%" if sl_score is not None else ""
-            return t(
-                "argus_face_event",
-                get_lang("global"),
-                name=name,
-                pct=sl_pct,
-                cam=cam,
-                label=lbl,
-                score=pct,
-            )
+        # DT05 (R-PERSON-04): never Frigate's claimed name — not even from an older log line that still carries one
+        if ev.get("name_claimed") or ev.get("sub_label"):
+            return t("argus_name_claimed_event", get_lang("global"), cam=cam, label=lbl, score=pct)
         return t("argus_motion_event", get_lang("global"), label=lbl, cam=cam, pct=pct)
 
     # route_decisions.log (source == "kaare")
@@ -785,10 +784,11 @@ async def daemon():
                     }
                     batch.append(doc)
                     local_ts = (dt or datetime.now(UTC)).astimezone(LOCAL_TZ)
-                    digest_add(
-                        digest_hold, digest_buffer, source, ev,
-                        f"{local_ts.strftime('%m-%d %H:%M')} | {doc['fields']['source']} | {doc['fields']['message']}",
-                    )
+                    if fresh_for_digest(dt):
+                        digest_add(
+                            digest_hold, digest_buffer, source, ev,
+                            f"{local_ts.strftime('%m-%d %H:%M')} | {doc['fields']['source']} | {doc['fields']['message']}",
+                        )
                     period_ids.setdefault(period, []).append(did)
 
                     if len(batch) >= BATCH_SIZE:

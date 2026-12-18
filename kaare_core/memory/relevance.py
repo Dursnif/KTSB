@@ -34,11 +34,12 @@ from kaare_core.config import (
     get_memory_prompt_config,
 )
 from kaare_core.config import get_service as _svc
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path("/kaare/state/memory/relevance.db")
+DB_PATH = ktsb_root() / "state/memory/relevance.db"
 _QUERY_TIMEOUT_S = 3.0
 _BATCH = 16
 _TEXT_CHARS = 1500

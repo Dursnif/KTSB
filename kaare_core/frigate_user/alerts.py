@@ -14,18 +14,18 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from pathlib import Path
 
 from adapters.frigate_adapter import derive_hints
 from kaare_core import log_buffer
 from kaare_core.domain.frigate_store import camera_config as _cfg
 from kaare_core.notify import Urgency, notify_user
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.i18n import get_lang, t
 from kaare_core.users.store import list_users
 
 log = logging.getLogger("frigate_responder")  # the old logger name: the same journal lines as before the move
 
-NOTIFY_LOG = Path("/kaare/logs/notifications.log")
+NOTIFY_LOG = ktsb_root() / "logs/notifications.log"
 
 
 def write_notify_log(entry: dict) -> None:

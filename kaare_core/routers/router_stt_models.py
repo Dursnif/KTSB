@@ -22,6 +22,7 @@ from huggingface_hub.errors import RepositoryNotFoundError
 
 from kaare_core import config_store
 from kaare_core.model_jobs import SingleJob
+from kaare_core.paths import ktsb_root
 from kaare_core.routers.router_system import _IN_DOCKER, restart_service_blocking
 from kaare_core.tools.i18n import get_speech_lang
 from kaare_core.users.auth import require_admin as _require_admin
@@ -36,7 +37,7 @@ from kaare_core.voice.stt_models import (
 
 router = APIRouter()
 
-_SERVICES_PATH = Path("/kaare/configs/services.yaml")
+_SERVICES_PATH = ktsb_root() / "configs/services.yaml"
 DOWNLOAD_TIMEOUT = 3 * 3600.0
 
 _job = SingleJob()

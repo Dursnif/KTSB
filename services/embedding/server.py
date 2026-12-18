@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from tokenizers import Tokenizer
 
-from kaare_core.config import get_service
+from kaare_core.config import embedding_model_path, get_service
 
 logging.basicConfig(
     level=logging.INFO,
@@ -38,7 +38,7 @@ log = logging.getLogger("embedding")
 
 # ── Config — read from configs/services.yaml via get_service() ─────────────────
 _cfg = get_service("embedding")
-MODEL_PATH = _cfg.get("model_path", "/kaare/models/bge-m3")
+MODEL_PATH = embedding_model_path(_cfg)
 HF_MODEL = _cfg.get("hf_model", "BAAI/bge-m3")
 SPARSE_LINEAR_PATH = _cfg.get("sparse_linear_path", f"{MODEL_PATH}/sparse_linear.pt")
 DEVICE = _cfg.get("device", "NPU")

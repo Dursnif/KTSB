@@ -26,12 +26,13 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from kaare_core.config import get_local_tz
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import limits
 
 log = logging.getLogger(__name__)
 
-RAW_DIR = Path("/kaare/logs/raw")  # read per call (tests redirect it); bootstrap path like logs/ itself
-LEGACY = {"ha_events": Path("/kaare/logs/ha_events.log"), "frigate_mqtt": Path("/kaare/logs/frigate_mqtt.log")}
+RAW_DIR = ktsb_root() / "logs/raw"  # read per call (tests redirect it); bootstrap path like logs/ itself
+LEGACY = {"ha_events": ktsb_root() / "logs/ha_events.log", "frigate_mqtt": ktsb_root() / "logs/frigate_mqtt.log"}
 STREAMS = tuple(LEGACY)
 SEGMENT_MAX_BYTES = 256 * 1_048_576  # a busy day gets more than one part
 QUIET_S = 120.0  # a segment with a newer one after it is left only after this long without writes
@@ -149,7 +150,13 @@ def read_new(stream: str, state: dict, *, quiet_s: float = QUIET_S, max_lines: i
         out += lines
         at_end = offset >= st.st_size
         quiet = time.time() - st.st_mtime >= quiet_s
-        if idx + 1 < len(segs) and at_end and quiet and len(out) < max_lines:
+        if idx + 1 < len(segs) and quiet and len(out) < max_lines:
+            if not at_end:
+                # P170 B1: a quiet segment with a newer one after it is finished — the writers moved on, so a tail without
+                # a newline (NUL bytes after a power cut, a line cut mid-write) can never complete. Skip it as a gap.
+                gaps.append(f"{_name}:tail")
+                log.warning("[RAWLOG] %s: %s ends in %d bytes without a newline — skipped as a gap",
+                            stream, _name, st.st_size - offset)
             idx, offset = idx + 1, 0
             continue
         break
@@ -308,7 +315,7 @@ def _bisect(f, size: int, cutoff: bytes) -> int:
     return lo
 
 
-ARGUS_STATE = Path("/kaare/state/argus/state.json")  # read only: is Argus past the old single file?
+ARGUS_STATE = ktsb_root() / "state/argus/state.json"  # read only: is Argus past the old single file?
 LIMIT_KEYS = {"ha_events": "raw_ha_events_mb", "frigate_mqtt": "raw_frigate_mqtt_mb"}  # Settings → Logs/Storage
 # A floor of days a reader needs: the normalcy baseline reads 28 days of Frigate lines (normalcy._WINDOW_DAYS uses this).
 MIN_KEEP_DAYS = {"ha_events": 0, "frigate_mqtt": 28}

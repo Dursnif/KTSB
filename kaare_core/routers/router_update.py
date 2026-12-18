@@ -12,13 +12,13 @@ import asyncio
 import json
 import logging
 import os
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from kaare_core import config_store
 from kaare_core.audit import audit_log
+from kaare_core.paths import ktsb_root
 from kaare_core.routers.router_backup import create_pre_update_point
 from kaare_core.service_auth import get_service_token, is_service_request
 from kaare_core.users.auth import require_admin as _require_admin
@@ -29,8 +29,8 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 _IN_DOCKER = os.path.exists("/.dockerenv")
-_SOCK = Path("/kaare/state/updater/updater.sock")
-_MEETING_LOCK = Path("/kaare/state/meeting_active.lock")
+_SOCK = ktsb_root() / "state/updater/updater.sock"
+_MEETING_LOCK = ktsb_root() / "state/meeting_active.lock"
 _SOCK_TIMEOUT_S = 60  # `check` talks to GitHub
 
 
@@ -48,7 +48,7 @@ class UpdateSettings(BaseModel):
 
 # DT04 R0.7: Maintenance → «Include test versions» (Expert). The updater reads the same key from its own view of
 # configs/settings.yaml (it trusts no flag from this side).
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 
 
 @router.get("/api/update/settings")
@@ -144,7 +144,7 @@ async def api_update_start(body: UpdateRequest, request: Request, user: dict = D
         raise HTTPException(status_code=500, detail="save_point_failed") from e
     audit_log("update_requested", username, f"to={body.version} save_point={point_id}",
               request.client.host if request.client else "")  # fmt: skip
-    resp = await _ask_updater("update", version=body.version)
+    resp = await _ask_updater("update", version=body.version, running=get_version())
     if not resp.get("ok"):
         raise HTTPException(status_code=409, detail=resp.get("error", "refused"))
     return {**resp, "save_point": point_id}
@@ -152,6 +152,10 @@ async def api_update_start(body: UpdateRequest, request: Request, user: dict = D
 
 @router.post("/api/update/rollback")
 async def api_update_rollback(request: Request, user: dict = Depends(_require_admin)):
+    # Same fast refusal as /start (the updater checks again): a moved copy must not roll back the old folder.
+    st = await _ask_updater("status")
+    if st.get("problem"):
+        raise HTTPException(status_code=409, detail=st["problem"])
     audit_log("rollback_requested", user.get("sub") or user.get("username", ""), "admin",
               request.client.host if request.client else "")  # fmt: skip
     resp = await _ask_updater("rollback")

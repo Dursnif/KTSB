@@ -35,9 +35,11 @@ import time
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
+from kaare_core.paths import ktsb_root
+
 log = logging.getLogger("model_lock")
 
-_LOCK_DIR = "/kaare/runtime"
+_LOCK_DIR = f"{ktsb_root()}/runtime"
 os.makedirs(_LOCK_DIR, exist_ok=True)
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}

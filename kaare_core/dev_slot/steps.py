@@ -24,9 +24,11 @@ from kaare_core.dev_slot import verifier
 from kaare_core.dev_slot.json_out import extract_json
 from kaare_core.dev_slot.tools import SlotTools
 from kaare_core.dev_slot.verify import verify_claims
+from kaare_core.frigate_user import picture_health
 from kaare_core.memory import learning_store, relevance
 from kaare_core.memory.agenda_themes import FALLBACK_THEME, THEMES
 from kaare_core.model_enforcement import CALL_RAN, ModelEnforcer, strip_language_tag
+from kaare_core.paths import ktsb_root
 from kaare_core.think_strip import strip_think_block
 from kaare_core.tools.i18n import t
 
@@ -721,8 +723,8 @@ async def run_b3(
 
 # ── B4: Janus end call + S5 morning report ──────────────────────────────────
 
-REPORT_DIR = Path("/kaare/state/memory/dev_meetings")
-LATEST_REPORT = Path("/kaare/state/memory/dev_meeting_latest.md")
+REPORT_DIR = ktsb_root() / "state/memory/dev_meetings"
+LATEST_REPORT = ktsb_root() / "state/memory/dev_meeting_latest.md"
 
 
 async def janus_end(
@@ -809,6 +811,17 @@ def _ref_list(refs) -> str:
     except Exception:
         items = []
     return ", ".join(f"`{r}`" for r in items)
+
+
+def _no_picture_last_night(now: datetime) -> dict:
+    """{camera: {cause: n}} for the 24 h before `now` (DT05-s02). {} on any failure — the report never waits on it."""
+    try:
+        return picture_health.no_picture_counts(
+            (now - timedelta(hours=24)).timestamp(), now.timestamp()
+        )
+    except Exception as e:
+        log.info("no-picture counts unavailable (%s)", type(e).__name__)
+        return {}
 
 
 def build_report(
@@ -939,6 +952,9 @@ def build_report(
         )
         out.append("")
 
+    # DT05-s02: camera events that got no picture last night, per camera and cause (code-built; only when > 0)
+    out.extend(picture_health.morning_lines(b3.get("no_picture"), lang))
+
     s1 = b3.get("s1", [])
     out.append(t("slot_report_agenda_h", lang))
     out.append(
@@ -1019,6 +1035,8 @@ async def run_b4(
         b3["echoes_24h"] = learning_store.echo_counts(since)
     except Exception as e:
         log.warning("echo counts failed: %s", e)
+    # DT05-s02: pictures the camera pipe could not get, last 24 h (counted on reading, never an answer or a weight)
+    b3["no_picture"] = _no_picture_last_night(datetime.now(UTC))
     notes = (
         await janus_end(
             findings,

@@ -51,6 +51,7 @@ from pathlib import Path
 
 from kaare_core import log_buffer, rooms
 from kaare_core.config import get_enforcer_modes
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.definitions import get_tools
 from kaare_core.tools.i18n import t as _t_i18n
 
@@ -78,6 +79,7 @@ class CallRecord:
     action: str
     list_name: str
     status: str
+    no_source: bool = False       # the result is the library's «no source» answer (P142 a's note) — not a source
 
 
 # Mode per detector (P142 D4/D7, set in the GUI): off = not run, shadow = run and log only (no
@@ -830,6 +832,76 @@ class VisualClaimWithoutImageDetector(Detector):
         return new_text
 
 
+# P142 honesty (b): a fact stated without a source in the turn and without an uncertainty mark. Numbers are language-free
+# (code); unit words and the marks are language words (i18n). Today's year comes from the time block, so it never counts.
+_FACT_YEAR_RE = re.compile(r"(?<![\d.,])(1[0-9]{3}|20[0-9]{2})(?![\d.,]\d)")
+_FACT_PERCENT_RE = re.compile(r"\d+(?:[.,]\d+)?\s?%")
+_FACT_DECIMAL_RE = re.compile(r"(?<![\d.,])\d+[.,]\d+(?![.,]?\d)")
+_FACT_DATE_TIME_RE = re.compile(r"\b\d{1,2}\.\d{1,2}\.(?:\d{2,4})?|\b\d{1,2}:\d{2}\b")
+_FACT_NAME_RE = re.compile(r"(?<=\S\s)[A-ZÆØÅ][a-zæøå]+\s+[A-ZÆØÅ][a-zæøå]+")
+
+
+def _fact_kinds(sentence: str, user_text: str, lang: str) -> list[str]:
+    """The kinds of fact in one sentence (year / percent / decimal / unit / name) that the user did not say themselves."""
+    s = _FACT_DATE_TIME_RE.sub(" ", sentence)
+    said = set(re.findall(r"\d+(?:[.,]\d+)?", user_text or ""))
+    kinds: list[str] = []
+    this_year = str(datetime.now(UTC).year)
+    if any(m.group(1) not in said and m.group(1) != this_year for m in _FACT_YEAR_RE.finditer(s)):
+        kinds.append("year")
+    if any(m.group(0).rstrip("% ").strip() not in said for m in _FACT_PERCENT_RE.finditer(s)):
+        kinds.append("percent")
+    elif any(m.group(0) not in said for m in _FACT_DECIMAL_RE.finditer(s)):
+        kinds.append("decimal")
+    units = _t_i18n("enf_fact_units", lang)
+    if units and re.search(rf"\d\s?(?:{units})\b", s, re.IGNORECASE):
+        kinds.append("unit")
+    if lang in ("nb", "en") and _FACT_NAME_RE.search(s):  # every German noun is capitalised — names not judged there
+        kinds.append("name")
+    return kinds
+
+
+class UnsourcedFactDetector(Detector):
+    """P142 honesty (b): the reply states a fact (a year, a percentage, a decimal, a number with a unit, a name in nb/en)
+    in a turn where no tool gave a source — no call ran, or the only ones were refused / the library's no-source answer —
+    and neither that sentence nor one before it carries an uncertainty mark (nb/en/de, all three checked). «Aus meinem
+    Wissen» alone is no mark: the core asks for how sure, and that it may be out of date. Shadow (P142 D4): the log holds
+    the rid and the kinds that fired, never the answer's text."""
+
+    name = "unsourced_fact"
+    klass = CLASS_GROUNDING
+    default_mode = MODE_SHADOW
+    on_empty = ON_EMPTY_KEEP_ORIGINAL
+
+    def matches(self, *, text_out: str, used_tools: list[str], meta: dict, lang: str) -> bool:
+        self.matched_phrase = ""
+        calls = meta.get("calls") or []
+        if any(getattr(c, "status", "") == CALL_RAN and not getattr(c, "no_source", False) for c in calls):
+            return False  # a tool gave the turn something to stand on
+        marks = [re.compile(_t_i18n("enf_uncertain_marks", lg), re.IGNORECASE) for lg in ("nb", "en", "de")]
+        user_text = str(meta.get("user_text") or "")
+        marked = False
+        found: list[str] = []
+        for sentence in _sentences(text_out):
+            if any(m.search(sentence) for m in marks):
+                marked = True
+            if marked or sentence.rstrip().endswith("?"):
+                continue
+            found += _fact_kinds(sentence, user_text, lang)
+        if not found:
+            return False
+        self.matched_phrase = ",".join(f"{k}:{found.count(k)}" for k in dict.fromkeys(found))
+        return True
+
+    def correction_message(self, lang: str) -> str:
+        return _t_i18n("gen_correction_unsourced_fact", lang)
+
+    def resolve(
+        self, *, original_text: str, new_text: str, call_results: list[tuple] | None, lang: str
+    ) -> str:
+        return new_text.strip()
+
+
 class RepeatedThemeDetector(Detector):
     """J4 / P149 D6: a night-meeting theme raised for the third night in a chain (code counted it from the lean
     «repeats night X» call, `meta["theme_nights"]`) with nothing new from the user is refused; the participant is asked
@@ -1564,6 +1636,7 @@ def default_detectors() -> list[Detector]:
         LanguageMismatchDetector(),
         ToolCallAsTextDetector(),  # corrects by default (DT04, 2026-11-16; was shadow, P142 Phase 3, N27)
         VisualClaimWithoutImageDetector(),  # shadow by default (R140, 2026-11-06)
+        UnsourcedFactDetector(),  # shadow by default (P142 honesty b, 2026-12-11)
         ForeignScriptDetector(),
     ]
 
@@ -1716,7 +1789,7 @@ def enforcement_stats(days: int = 30, recent: int = 25) -> dict:
     return {"days": days, "per_detector": per, "recent": rows[-recent:][::-1]}
 
 
-_ENFORCE_LOG = Path("/kaare/logs/enforcement.log")
+_ENFORCE_LOG = ktsb_root() / "logs/enforcement.log"
 
 
 def _log_enforcement(
@@ -1830,12 +1903,14 @@ class ModelEnforcer:
         if result:
             self.add_grounding(result)
         args = args if isinstance(args, dict) else {}
+        no_source = bool(result) and any(_t_i18n("lib_own_knowledge_note", lg) in str(result) for lg in ("nb", "en", "de"))
         self.calls.append(
             CallRecord(
                 tool=name,
                 action=str(args.get("action") or ""),
                 list_name=str(args.get("list_name") or args.get("liste") or ""),
                 status=status,
+                no_source=no_source,
             )
         )
 

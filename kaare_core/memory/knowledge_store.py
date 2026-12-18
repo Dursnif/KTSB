@@ -17,14 +17,14 @@ from __future__ import annotations
 import logging
 import sqlite3
 from datetime import UTC, datetime
-from pathlib import Path
 
 from kaare_core import receipts
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path("/kaare/state/memory/knowledge.db")
+DB_PATH = ktsb_root() / "state/memory/knowledge.db"
 
 DOMAINS = ("world", "personality", "notes", "lessons")  # lessons: P133 D7 — not in the weekly pass
 

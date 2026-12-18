@@ -1,7 +1,6 @@
 import asyncio
 import json
 import re as _re
-from pathlib import Path
 
 import httpx
 import yaml
@@ -18,11 +17,12 @@ from kaare_core.domain.frigate_store import SNAPSHOT_DIR
 from kaare_core.frigate_user.questions import may_see_snapshot
 from kaare_core.frigate_user.sealing import read_picture
 from kaare_core.image_store import all_users_stats, find_image, find_image_any
+from kaare_core.paths import ktsb_root
 from kaare_core.users.auth import require_admin as _require_admin
 from kaare_core.users.auth import require_image_auth as _require_image_auth
 
-_LLM_PATH = Path("/kaare/configs/llm.yaml")
-_SERVICES_PATH = Path("/kaare/configs/services.yaml")
+_LLM_PATH = ktsb_root() / "configs/llm.yaml"
+_SERVICES_PATH = ktsb_root() / "configs/services.yaml"
 
 _OLLAMA_ROLE_KEYS = {
     "default",
@@ -219,7 +219,7 @@ async def api_image_stats(_user=Depends(_require_admin)):
 
 @router.get("/api/settings/images")
 async def api_get_image_settings(_user=Depends(_require_admin)):
-    cfg = yaml.safe_load(Path("/kaare/configs/settings.yaml").read_text()) or {}
+    cfg = yaml.safe_load((ktsb_root() / "configs/settings.yaml").read_text()) or {}
     img = cfg.get("images", {})
     return {
         "max_per_user_count": int(img.get("max_per_user_count", 500)),
@@ -229,7 +229,7 @@ async def api_get_image_settings(_user=Depends(_require_admin)):
 
 @router.put("/api/settings/images")
 async def api_put_image_settings(payload: dict, _user=Depends(_require_admin)):
-    p = Path("/kaare/configs/settings.yaml")
+    p = ktsb_root() / "configs/settings.yaml"
     cfg = config_store.load_for_update(p)
     img = cfg.setdefault("images", {})
     if "max_per_user_count" in payload:

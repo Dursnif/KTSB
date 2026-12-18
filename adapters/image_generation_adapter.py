@@ -16,12 +16,13 @@ import httpx
 
 from kaare_core.config import get_llm_config, get_model
 from kaare_core.image_store import save_image as _store_save
+from kaare_core.paths import ktsb_root
 
 _log = logging.getLogger(__name__)
 
-_IMAGES_DIR = Path("/kaare/state/generated_images")
-_LLM_KEYS_PATH = Path("/kaare/configs/llm_keys.env")
-_NVIDIA_ENV_PATH = Path("/kaare/configs/nvidia.env")
+_IMAGES_DIR = ktsb_root() / "state/generated_images"
+_LLM_KEYS_PATH = ktsb_root() / "configs/llm_keys.env"
+_NVIDIA_ENV_PATH = ktsb_root() / "configs/nvidia.env"
 
 
 def _load_env(path: Path) -> dict[str, str]:

@@ -15,15 +15,16 @@ from kaare_core.background import spawn
 from kaare_core.client_ip import client_ip as _client_ip_of
 from kaare_core.config import now_local
 from kaare_core.memory import learning_store
+from kaare_core.paths import ktsb_root
 from kaare_core.users.auth import require_admin as _require_admin
 from kaare_core.users.auth import require_auth as _require_auth
 from kaare_core.users.store import get_user_with_hash, verify_pin
 from kaare_night_runner import is_sequence_running
 
-_MEETING_LOCK = Path("/kaare/state/meeting_active.lock")
-_TOPICS_FILE = Path("/kaare/state/meeting_topics.json")
-_COMMENTS_DIR = Path("/kaare/state/meeting_comments")
-_USER_TOPICS_DIR = Path("/kaare/state/meeting_topics_user")
+_MEETING_LOCK = ktsb_root() / "state/meeting_active.lock"
+_TOPICS_FILE = ktsb_root() / "state/meeting_topics.json"
+_COMMENTS_DIR = ktsb_root() / "state/meeting_comments"
+_USER_TOPICS_DIR = ktsb_root() / "state/meeting_topics_user"
 
 # In-place-mutated dicts — same objects as in app_state
 _MEETING_STATUS = app_state._MEETING_STATUS
@@ -157,7 +158,7 @@ async def _stream_meeting_proc(key: str, proc) -> None:
 # logs «=== [<step>] starting ===» / «=== [<step>] done … ===» to its log file. There is no
 # separate systemd unit per meeting (P119 B5). Whether a run is active is read from the night
 # sequence's own lock (N17) — not systemctl, which neither Docker nor the night runner has.
-_NIGHT_LOG = Path("/kaare/logs/night_sequence.log")
+_NIGHT_LOG = ktsb_root() / "logs/night_sequence.log"
 _NIGHT_TAIL_BYTES = 262144  # last 256 KB — the file is ~280k lines, never read it whole
 _NIGHT_STEP_RE = re.compile(r"=== \[(\w+)\] (starting|done|TIMED OUT|FAILED)")
 _NIGHT_STEP_TO_MEETING = {"reflection": "reflection", "dev_slot": "dev"}
@@ -255,7 +256,7 @@ def _load_env_file(path: str, env: dict) -> None:
 @router.get("/api/reflections/{username}")
 def api_reflections_list(username: str, _u=Depends(_require_auth)):
     _own_or_admin(username, _u)
-    d = Path(f"/kaare/state/memory/reflections/{username}")
+    d = Path(f"{ktsb_root()}/state/memory/reflections/{username}")
     if not d.exists():
         return []
     files = sorted(d.glob("[0-9][0-9][0-9][0-9]-*.md"), reverse=True)
@@ -269,7 +270,7 @@ def api_reflection_get(
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
         raise HTTPException(400, "Invalid date format")
     _pin_gate(username, body.pin, request, _u)
-    p = Path(f"/kaare/state/memory/reflections/{username}/{date}.md")
+    p = Path(f"{ktsb_root()}/state/memory/reflections/{username}/{date}.md")
     if not p.exists():
         raise HTTPException(404, "Not found")
     return {"date": date, "content": p.read_text(encoding="utf-8")}
@@ -321,7 +322,7 @@ def api_set_user_reflection_topic(
 
 @router.get("/api/dev-meetings")
 def api_dev_meetings_list(_u=Depends(_require_admin)):
-    d = Path("/kaare/state/memory/dev_meetings")
+    d = ktsb_root() / "state/memory/dev_meetings"
     if not d.exists():
         return []
     files = sorted(d.glob("*.md"), reverse=True)
@@ -333,7 +334,7 @@ def api_dev_meeting_get(date: str, _u=Depends(_require_admin)):
     # «-2», «-3» …: a second dev-slot report the same day (reports are never overwritten, P118 B5)
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(-\d{1,2})?", date):
         raise HTTPException(400, "Invalid date format")
-    p = Path(f"/kaare/state/memory/dev_meetings/{date}.md")
+    p = Path(f"{ktsb_root()}/state/memory/dev_meetings/{date}.md")
     if not p.exists():
         raise HTTPException(404, "Not found")
     return {"date": date, "content": p.read_text(encoding="utf-8")}
@@ -417,20 +418,20 @@ async def api_reflections_start(_u=Depends(_require_admin)):
     if st["running"]:
         return {"status": "already_running"}
     try:
-        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONPATH": "/kaare"}
-        _load_env_file("/kaare/configs/kare_llm.env", env)
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONPATH": str(ktsb_root())}
+        _load_env_file(f"{ktsb_root()}/configs/kare_llm.env", env)
         # N17: the night sequence's reflection step (one run at a time, sets/removes
         # meeting_active.lock itself) — replaces kaare_reflection_runner.py, a 03:30–04:30 loop.
         if await asyncio.to_thread(is_sequence_running):
             return {"status": "already_running"}
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
-            "/kaare/kaare_night_sequence.py",
+            f"{ktsb_root()}/kaare_night_sequence.py",
             "--only",
             "reflection",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            cwd="/kaare",
+            cwd=str(ktsb_root()),
             env=env,
         )
         _MEETING_PROCS["reflection"] = proc
@@ -457,8 +458,8 @@ async def api_dev_meetings_start(_u=Depends(_require_admin)):
     if st["running"]:
         return {"status": "already_running"}
     try:
-        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONPATH": "/kaare"}
-        _load_env_file("/kaare/configs/kare_llm.env", env)
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONPATH": str(ktsb_root())}
+        _load_env_file(f"{ktsb_root()}/configs/kare_llm.env", env)
         _MEETING_LOCK.touch()
         # P118 B5: the dev slot replaces kaare_dev_meeting.py (which stays on disk unused).
         proc = await asyncio.create_subprocess_exec(
@@ -467,7 +468,7 @@ async def api_dev_meetings_start(_u=Depends(_require_admin)):
             "kaare_core.dev_slot.run",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            cwd="/kaare",
+            cwd=str(ktsb_root()),
             env=env,
         )
         _MEETING_PROCS["dev"] = proc

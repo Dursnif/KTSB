@@ -7,7 +7,7 @@ import i18n from "@/i18n";
 import { useAuth } from "@/hooks/useAuth";
 import {
   API_BASE,
-  apiAdminServices, apiRestartService, apiSettingsRollback,
+  apiAdminServices, apiRestartService, apiBootId, apiSettingsRollback,
   apiVerifyPin,
   apiExportBackup, apiRestoreBackup,
   apiSaveBackupPoint, apiListBackupPoints, apiRestoreBackupPoint, apiDeleteBackupPoint, apiDownloadBackupPoint,
@@ -16,7 +16,10 @@ import {
   type UpdateStatus, type UpdateCheck,
 } from "@/services/api";
 import { toggled } from "@/lib/collections";
-import { rollbackHeadline, rollbackCause, configsLine, cardMode, ConnectionWatch, pollLoop, CALL_TIMEOUT_MS } from "@/lib/updateReport";
+import { rollbackHeadline, rollbackCause, configsLine, cardMode, ConnectionWatch, pollLoop, offerVersion, needsReload, CALL_TIMEOUT_MS } from "@/lib/updateReport";
+
+// The release this page was built from (CI build-arg KTSB_VERSION); "" or "dev" for a source build.
+const PAGE_VERSION: string = import.meta.env.VITE_KTSB_VERSION ?? "";
 import { SettingsLevelProvider } from "@/contexts/SettingsLevelContext";
 import { ExpertOnly } from "./settings/shared";
 
@@ -30,7 +33,7 @@ type HealthCheckResult = {
   timestamp?: string;
   imports?: { passed: number; failed: number; skipped: number; errors: { name: string; detail: string }[] };
   configs?: { passed: number; failed: number; errors: { name: string; detail: string }[] };
-  services?: { passed: number; failed: number; skipped: boolean; results: { name: string; ok: boolean; detail: string }[] };
+  services?: { passed: number; failed: number; skipped: boolean; stopped?: number; results: { name: string; ok: boolean; detail: string; stopped?: boolean }[] };
   error?: string;
 };
 type CompressStatus = {
@@ -52,6 +55,20 @@ const SERVICE_KEYS = new Set([
   "argus", "voice", "ha-log-bridge", "frontend", "jing", "jang",
 ]);
 
+
+// N48 B1: after «restart Kåre» the page waits until the API answers with another boot id (a new process).
+async function waitForNewBoot(oldId: string, limitMs: number): Promise<boolean> {
+  const until = Date.now() + limitMs;
+  while (Date.now() < until) {
+    await new Promise(res => setTimeout(res, 1000));
+    try {
+      if ((await apiBootId()) !== oldId) return true;
+    } catch {
+      // the API is down while it restarts — keep asking
+    }
+  }
+  return false;
+}
 
 function ServiceRestartRow({ serviceKey, unit, active, dockerState, dockerReason, onRestarted }: {
   serviceKey: string; unit: string; active: boolean;
@@ -78,8 +95,17 @@ function ServiceRestartRow({ serviceKey, unit, active, dockerState, dockerReason
     setState("restarting");
     setErrorMsg("");
     try {
-      const r = await apiRestartService(serviceKey as ServiceKey);
-      if (r.ok) {
+      let r = await apiRestartService(serviceKey as ServiceKey);
+      if (r.ok && r.self && r.boot_id) {
+        // N48 B1: the API restarts itself after answering — done only when a NEW API process answers
+        const back = await waitForNewBoot(r.boot_id, (r.ready_timeout_s ?? 90) * 1000);
+        if (!back) r = { ok: false, code: "not_ready" };
+      }
+      if (r.code === "not_ready") {
+        setErrorMsg(t("system.services.not_ready"));
+        setState("error");
+        setTimeout(() => { setState("idle"); onRestarted(); }, 5000);
+      } else if (r.ok) {
         setState("ok");
         setTimeout(() => { setState("idle"); onRestarted(); }, 3000);
       } else {
@@ -293,6 +319,9 @@ function HealthCheckCard() {
                     passed={result.services.passed}
                     failed={result.services.failed}
                     errors={result.services.results.filter(r => !r.ok).map(r => ({ name: r.name, detail: r.detail }))}
+                    extra={result.services.results.some(r => r.stopped)
+                      ? `${t("system.health_check.stopped_on_purpose")}: ${result.services.results.filter(r => r.stopped).map(r => r.name).join(", ")}`
+                      : undefined}
                     t={t}
                   />
                 )}
@@ -500,7 +529,7 @@ function RollbackCard() {
 // PIN, starts the update and follows it — also while the API itself is being replaced (requests fail for a while).
 
 const UPDATE_ACTIVE = new Set(["preflight", "download", "verify_bundle", "swap", "pull", "verify_images", "start", "health", "rollback", "self_update"]);
-const KNOWN_UPDATE_ERRORS = new Set(["night_sequence_running", "busy", "no_home", "no_compose", "no_docker_socket", "save_point_failed", "updater_unreachable", "nothing to roll back to"]);
+const KNOWN_UPDATE_ERRORS = new Set(["night_sequence_running", "busy", "no_home", "no_compose", "moved_install", "no_docker_socket", "save_point_failed", "updater_unreachable", "nothing to roll back to"]);
 
 // No answer at all (or a gateway error) = the API is being replaced during an update; a real HTTP answer such as
 // 404 means this API simply has no updater endpoints, which is not "restarting".
@@ -562,11 +591,26 @@ function UpdateCard() {
   const errorText = (detail: string) =>
     KNOWN_UPDATE_ERRORS.has(detail) ? t(`system.update.err_${detail.replace(/ /g, "_")}`) : (detail || t("system.update.err_generic"));
 
+  const doCheck = useCallback(async (force: boolean) => {
+    setChecking(true);
+    try { setCheck(await apiUpdateCheck(force)); }
+    catch { setCheck({ ok: false, current: "", error: "unreachable" }); }
+    finally { setChecking(false); }
+  }, []);
+
+  // DT04-S05x: the check from before an update stayed in state and still offered the version now running. When an
+  // update or rollback finishes (the result changes to updated / rolled_back), ask again.
+  const lastResult = useRef<string | undefined>(undefined);
   const loadStatus = useCallback(async () => {
     const id = watch.current.begin(Date.now());
     try {
       const s = await apiUpdateStatus(CALL_TIMEOUT_MS);
       watch.current.settle(id, true, Date.now());
+      const result = s.state?.result;
+      if (lastResult.current !== undefined && result !== lastResult.current && (result === "updated" || result === "rolled_back")) {
+        void doCheck(false);
+      }
+      lastResult.current = result ?? "";
       setStatus(s);
       setLostContact(false); probe.current = null; setVerdict("waiting");
       return s;
@@ -575,14 +619,7 @@ function UpdateCard() {
       else { watch.current.settle(id, true, Date.now()); setStatus(UPDATER_UNREACHABLE); setLostContact(false); }
       return null;
     }
-  }, []);
-
-  const doCheck = useCallback(async (force: boolean) => {
-    setChecking(true);
-    try { setCheck(await apiUpdateCheck(force)); }
-    catch { setCheck({ ok: false, current: "", error: "unreachable" }); }
-    finally { setChecking(false); }
-  }, []);
+  }, [doCheck]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -689,12 +726,17 @@ function UpdateCard() {
         )}
 
         {/* Result of the last update */}
-        {!active && !lostContact && st?.result === "updated" && (
+        {!active && !lostContact && st?.result === "updated" && (needsReload(PAGE_VERSION, running) ? (
           <p style={{ color: "#4caf50", fontSize: 13, marginBottom: 12 }}>
             ✓ {t("system.update.done", { version: st.target ?? "" })}{" "}
             <button type="button" onClick={() => window.location.reload()} style={{ color: "#a78bfa", textDecoration: "underline", background: "none", border: 0, cursor: "pointer", fontSize: 13 }}>{t("system.update.reload")}</button>
           </p>
-        )}
+        ) : (
+          // S05x: after the reload (page = server version) only a small dated line; the old state stays on the updater
+          <p style={{ color: "#666", fontSize: 12, marginBottom: 8 }}>
+            {t("system.update.updated_on", { version: st.target ?? "", date: st.finished ? new Date(st.finished).toLocaleDateString(i18n.language === "nb" ? "nb-NO" : i18n.language) : "" })}
+          </p>
+        ))}
         {!active && !lostContact && st?.result === "rolled_back" && (() => {
           // S05t: an admin's own rollback is not «the update failed»; causes come as codes with nb/en/de text
           const head = rollbackHeadline(st);
@@ -736,7 +778,7 @@ function UpdateCard() {
               {t("system.update.running_version")}: <span style={{ color: "#ddd", fontWeight: 600 }}>{running || t("system.update.unknown_version")}</span>
             </p>
             {check?.ok === false && <p style={{ color: "#f87171", fontSize: 12, marginBottom: 8 }}>{t("system.update.check_failed")}</p>}
-            {check?.ok && check.available && check.latest && (
+            {offerVersion(check, running) && check?.latest && (
               <div style={{ background: "#111", border: "1px solid #a78bfa44", borderRadius: 8, padding: "10px 14px", marginBottom: 10 }}>
                 <p style={{ color: "#ddd", fontSize: 13, fontWeight: 600 }}>
                   {t("system.update.available", { version: check.latest.version })}
@@ -754,7 +796,7 @@ function UpdateCard() {
                 )}
               </div>
             )}
-            {check?.ok && !check.available && !check.current_unknown && <p style={{ color: "#4caf50", fontSize: 12, marginBottom: 10 }}>✓ {t("system.update.up_to_date")}</p>}
+            {check?.ok && !offerVersion(check, running) && !check.current_unknown && <p style={{ color: "#4caf50", fontSize: 12, marginBottom: 10 }}>✓ {t("system.update.up_to_date")}</p>}
             {check?.ok && check.current_unknown && <p style={{ color: "#f59e0b", fontSize: 12, marginBottom: 10 }}>{t("system.update.current_unknown")}</p>}
 
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -762,7 +804,7 @@ function UpdateCard() {
                 {checking ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
                 {t("system.update.check_button")}
               </Button>
-              {check?.ok && check.available && check.latest && (
+              {offerVersion(check, running) && check?.latest && (
                 <Button size="sm" onClick={() => openModal("update")} disabled={working} className="gap-2" style={{ background: "#7c3aed", color: "#fff" }}>
                   <ArrowUpCircle className="h-4 w-4" />
                   {t("system.update.update_button", { version: check.latest.version })}

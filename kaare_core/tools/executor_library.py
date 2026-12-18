@@ -24,6 +24,7 @@ from adapters import lovdata_adapter, web_fetch
 from adapters.llm_adapter import _current_rid, ask_llm_cloud, call_llm_chat
 from adapters.web_search_adapter import search_sources
 from adapters.web_search_adapter import web_search as _søk_nett
+from kaare_core import turn_lang
 from kaare_core.background import spawn
 from kaare_core.cards import recipe as recipe_card
 from kaare_core.cards import store as card_store
@@ -33,11 +34,13 @@ from kaare_core.config import get_model as _cfg_model
 from kaare_core.config import get_qdrant_api_key as _qdrant_key
 from kaare_core.config import get_service as _svc
 from kaare_core.config import get_settings as _get_settings
+from kaare_core.llm_url import vllm_url
 from kaare_core.memory.long_term import get_ltm
 from kaare_core.model_enforcement import STAKES, ModelEnforcer, norm_lang
 from kaare_core.model_lock import LockTimeout, lock_agent_pool, pool_order, role_url
 from kaare_core.think_strip import strip_think_block
 from kaare_core.tools import source_confidence, wiki_registry, wiki_structured, wikidata, work_round
+from kaare_core.tools.arg_coerce import str_list
 from kaare_core.tools.executor_camera import _live_screen_targets
 from kaare_core.tools.executor_personality import PERSONALITY_CORE_TEXT
 from kaare_core.tools.i18n import get_lang, t
@@ -212,6 +215,12 @@ async def _wiki_fetch_article_qdrant(
         "chunk_count": len(points),
         "article_id": points[0].payload.get("article_id"),
     }
+
+
+def _no_source(text: str, lang: str) -> str:
+    """A library result without any source gets the honesty note (P142 a): the model may still answer from its training,
+    but then it marks the whole claim. Results with sources and input errors never pass through here."""
+    return f"{text}\n{t('lib_own_knowledge_note', lang)}"
 
 
 # ── Miss Library LLM call (serialised via Semaphore) ─────────────────────────
@@ -601,7 +610,7 @@ def _render_grounded(
     verified = [c for c in parsed.get("claims") or [] if c.get("_verified")]
     removed = len(parsed.get("claims") or []) - len(verified)
     if parsed.get("not_found") and not verified:
-        return t("lib_grounded_not_found", lang) + "\n" + t("lib_retry_hint", lang)
+        return _no_source(t("lib_grounded_not_found", lang) + "\n" + t("lib_retry_hint", lang), lang)
     match = match or {}
     off_subject = [c for c in verified if match.get(c.get("_src")) == "other"]
     # Translation is for the big model, never the 9B (2026-10-03): a quote in another
@@ -759,7 +768,7 @@ async def _grounded_answer(
     for _round in range(2):
         result = await _library_chat(messages, _GROUNDED_SCHEMA)
         if result.get("error"):
-            return f"[Miss Library unavailable: {result['error']}]"
+            return _no_source(f"[Miss Library unavailable: {result['error']}]", lang)
         parsed, meta = _check_grounded(
             result, sources_norm, allowed_norm, per_source, focus, quote_only
         )
@@ -794,7 +803,7 @@ async def _grounded_answer(
         _t0,
     )
     if parsed is None:
-        return t("lib_grounded_failed", lang)
+        return _no_source(t("lib_grounded_failed", lang), lang)
     if quote_only:
         # The 9B found the sentences; interpreting them is the 27B's job (2026-10-04).
         for c in parsed.get("claims") or []:
@@ -980,7 +989,7 @@ async def _ask_library_wiki(
     )
 
     if not sections:
-        return feedback + t("lib_grounded_not_found", lang)
+        return feedback + _no_source(t("lib_grounded_not_found", lang), lang)
     wiki_ctx = "\n\n".join(sections)
     user_msg = t(
         "lib_wiki_excerpt_prefix", lang, wiki_ctx=wiki_ctx, question=(task or question).strip()
@@ -1017,7 +1026,7 @@ async def synthesize_web_results(
                 f"[{i}] {s['title']} — {s['url']}\n{t('lib_web_content_unavailable', lang)}"
             )
     if not lines:
-        return t("lib_web_no_sources", lang)
+        return _no_source(t("lib_web_no_sources", lang), lang)
     sources_text = "\n\n".join(lines)
     user_msg = t("lib_web_synthesis_prompt", lang, sources_text=sources_text, question=question)
     per_source = [
@@ -1053,7 +1062,7 @@ async def _ask_library(question: str, arguments: dict, lang: str = "nb") -> str:
     if not question.strip():
         return t("lib_empty_query", lang)
     if not _lib_cfg.get("enabled", True):
-        return t("lib_library_disabled", lang)
+        return _no_source(t("lib_library_disabled", lang), lang)
     try:
         only, err = _selected_wikis(arguments, lang)
         if err:
@@ -1078,9 +1087,9 @@ async def _ask_library(question: str, arguments: dict, lang: str = "nb") -> str:
             )
         except Exception:
             pass
-        return answer if answer else t("lib_no_answer", lang)
+        return answer if answer else _no_source(t("lib_no_answer", lang), lang)
     except Exception as e:
-        return t("lib_unavailable", lang, error=e)
+        return _no_source(t("lib_unavailable", lang, error=e), lang)
 
 
 async def _ask_library_law(question: str, arguments: dict, lang: str = "nb") -> str:
@@ -1117,14 +1126,14 @@ async def _ask_library_online(question: str, arguments: dict, lang: str = "nb") 
     if not question.strip():
         return t("lib_empty_query", lang)
     if not _llm_cfg("cloud").get("enabled", True):
-        return t("lib_online_disabled", lang)
+        return _no_source(t("lib_online_disabled", lang), lang)
     if not _lib_cfg.get("enabled", True):
-        return t("lib_library_disabled", lang)
+        return _no_source(t("lib_library_disabled", lang), lang)
     try:
         system = _library_system(lang)
         prompt = t("lib_question_prefix", lang, system=system.strip(), question=question)
         result = await ask_llm_cloud(prompt)
-        answer = t("lib_online_no_answer", lang) if not result.get("ok") else result["text"]
+        answer = _no_source(t("lib_online_no_answer", lang), lang) if not result.get("ok") else result["text"]
         try:
             spawn(
                 get_ltm().log_agent_message(
@@ -1138,9 +1147,9 @@ async def _ask_library_online(question: str, arguments: dict, lang: str = "nb") 
             )
         except Exception:
             pass
-        return answer if answer else t("lib_online_no_answer", lang)
+        return answer if answer else _no_source(t("lib_online_no_answer", lang), lang)
     except Exception as e:
-        return t("lib_online_unavailable", lang, error=e)
+        return _no_source(t("lib_online_unavailable", lang, error=e), lang)
 
 
 _DEFAULT_ARTICLE_CHARS = 8000
@@ -1489,7 +1498,7 @@ async def _reason_freely(query: str, lang: str = "nb") -> str:
                     payload[dst] = options[src]
             async with httpx.AsyncClient(timeout=180.0) as client:
                 r = await client.post(
-                    f"{base_url}/v1/chat/completions",
+                    vllm_url(base_url, "/v1/chat/completions"),  # DT05 fix: a typed «/v1» never doubles
                     json=payload,
                     headers={"x-kaare-source": "reason_freely"},
                 )
@@ -1565,12 +1574,8 @@ def _stakes(value) -> str:
 
 
 def _keyword_list(value) -> list[str]:
-    """`keywords` from the model: a list of strings, or one comma-separated string."""
-    if isinstance(value, str):
-        value = value.split(",")
-    if not isinstance(value, list):
-        return []
-    return [str(v).strip() for v in value if str(v).strip()][:12]
+    """`keywords` from the model: a list, a JSON array string (the live form) or one comma-separated string."""
+    return str_list(value)[:12]
 
 
 async def dispatch(name: str, arguments: dict) -> str:
@@ -1586,7 +1591,7 @@ async def dispatch(name: str, arguments: dict) -> str:
 
 
 async def _dispatch(name: str, arguments: dict) -> str:
-    lang = get_lang(arguments.get("_user_id", "global"))
+    lang = turn_lang.of_args(arguments, get_lang)
 
     if name in ("web_search", "søk_nett"):
         raw_query = arguments.get("query", "")

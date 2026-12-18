@@ -29,6 +29,7 @@ from kaare_core import config_migrations, config_store
 from kaare_core.config import get_qdrant_api_key, get_service
 from kaare_core.memory.memory_embed_models import MODELS as MEMORY_MODELS
 from kaare_core.memory.memory_embed_models import active_model
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 from kaare_core.users.auth import require_admin as _require_admin
 from kaare_core.users.store import get_user_with_hash, verify_pin
@@ -38,7 +39,7 @@ _IN_DOCKER = os.path.exists("/.dockerenv")
 
 router = APIRouter()
 
-_KAARE_DIR = Path("/kaare")
+_KAARE_DIR = ktsb_root()
 _STATE_DIR = _KAARE_DIR / "state"
 _CONFIGS_DIR = _KAARE_DIR / "configs"
 # Save points live under state/ — the one directory every Docker service mounts. The old

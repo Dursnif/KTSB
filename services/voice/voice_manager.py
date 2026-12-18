@@ -10,12 +10,13 @@ trigger let anyone on the LAN switch on a satellite's microphone.
 
 import logging
 import sys
+from pathlib import Path
 
 import httpx
 from fastapi import Depends
 from fastapi.responses import JSONResponse
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from kaare_core.config import get_service as _svc
 from kaare_core.users.auth import require_admin as _require_admin
 

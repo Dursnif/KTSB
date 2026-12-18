@@ -28,12 +28,13 @@ from pathlib import Path
 from typing import Any
 
 from kaare_core import config_store as cs
+from kaare_core.paths import ktsb_root
 
 _log = logging.getLogger(__name__)
 
 ROOMS_PATH = cs.CONFIG_DIR / "rooms.yaml"
 NODES_PATH = cs.CONFIG_DIR / "nodes.yaml"
-HA_CACHE_PATH = Path("/kaare/state/ha_registry.json")
+HA_CACHE_PATH = ktsb_root() / "state/ha_registry.json"
 
 IMPORT_MODES = ("rooms_only", "pick", "assist", "label", "all")
 DEFAULT_IMPORT_MODE = "rooms_only"

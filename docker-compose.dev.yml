@@ -27,7 +27,7 @@ services:
       - ./state:/kaare/state
       - ./logs:/kaare/logs
 
-  kaare-memory-embed:
+  kaare-semantic-embed:
     build: .
     image: kaare-dev
     volumes:

@@ -9,10 +9,15 @@ door state) into the GUI language; the 27B still writes in the GUI language. Fak
 import asyncio
 import json
 
+import pytest
+
 from kaare_core import model_enforcement as me
 from kaare_core.frigate_user import conclude, episode_state, pipe
 from kaare_core.tools.i18n import t as _t_i18n
 from tests.test_p144_s25_frames_step import CAMS, _frame_calls, _scene, env  # noqa: F401
+
+# The household this test describes has Frigate's heavy modules (m4–m6) on; the shipped template has them off.
+pytestmark = pytest.mark.frigate_household
 
 FULL_EN = {"persons": [{"age": "adult", "gender": "woman", "clothing": "maroon hoodie", "place": "by the door",
                         "posture": "standing", "carried": ""}], "doors": [{"door": "front door", "state": "open"}]}

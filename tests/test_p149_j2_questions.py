@@ -306,3 +306,10 @@ def test_last_seen_never_offers_an_episode_with_an_opted_out_person(env):
            _ev("u1", NOW - 3 * H + 620, ref=None, kind="untracked", claim="none", sensors=_sensors(None, [])))
     fstore.close_visits(now=NOW)
     assert "Senere" not in query.last_seen("user_a", names=True, lang="nb", now=NOW)
+
+
+@pytest.fixture(autouse=True)
+def _events_have_pictures(monkeypatch):
+    """DT05-s02: a question is offered only with a kept picture. These tests are about other rules, so their events
+    count as pictured (the picture filter itself: tests/test_dt05_s02_no_picture.py)."""
+    monkeypatch.setattr(questions.frigate_store, "has_snapshot", lambda _event_id: True)

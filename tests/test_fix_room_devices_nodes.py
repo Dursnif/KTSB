@@ -64,6 +64,19 @@ def test_floor_lists_nodes_of_every_place_on_it(setup):
     assert "tv_power" not in out.split("node:speaker_kjokken")[1].split("\n")[0]
 
 
+def test_node_location_note_from_the_gui_reaches_kare(setup, monkeypatch, tmp_path):
+    """BUG-log 2026-11-26: the node's location note (GUI: Nodes → location note) was read and then dropped, so Kåre
+    never saw «ved Verksted» on the Thomson — thing notes were shown, node notes were not."""
+    nodes = {"nodes": {"tv_stue": {**NODES["nodes"]["tv_stue"], "location_note": "samme rom som kjøkkenet"}}}
+    path = tmp_path / "nodes_note.yaml"
+    path.write_text(yaml.safe_dump(nodes, allow_unicode=True))
+    monkeypatch.setattr(ex, "_NODES_PATH", path)
+    for args in ({"room": "stua"}, {"floor": "forste"}):
+        out = run(**args)
+        line = out.split("node:tv_stue")[1].split("\n")[0]
+        assert "samme rom som kjøkkenet" in line, (args, out)
+
+
 def test_no_nodes_file_keeps_ha_only_output(setup, monkeypatch, tmp_path):
     monkeypatch.setattr(ex, "_NODES_PATH", tmp_path / "missing.yaml")
     out = run(room="stua")
