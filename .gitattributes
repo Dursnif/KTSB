@@ -1,0 +1,5 @@
+# Line ends that a Linux shell or Docker reads must stay LF on every checkout — also a Windows clone with
+# core.autocrlf=true (DT05 2026-12-10: a CRLF ktsb_secret.sh put SearXNG in a restart loop). Only these; nothing else
+# is renormalised.
+*.sh text eol=lf
+Dockerfile* text eol=lf

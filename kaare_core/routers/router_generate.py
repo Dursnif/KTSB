@@ -13,15 +13,17 @@ import logging
 import re
 import time
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import yaml
 
-from adapters.llm_adapter import ask_llm_with_tools, get_model_size_b
+from adapters.llm_adapter import ask_llm_with_tools, get_model_size_b, reply_language_line
 from adapters.llm_adapter import is_stranger as _is_stranger
 from adapters.llm_adapter import time_block as _time_block
+from kaare_core import access as _access
 from kaare_core import app_state as _app_state
+from kaare_core import turn_lang
+from kaare_core.access import offered_tool_actions
 from kaare_core.agents.mechanic.job_store import ack_mechanic_results, get_pending_mechanic_results
 from kaare_core.background import spawn
 from kaare_core.config import (
@@ -48,6 +50,7 @@ from kaare_core.model_enforcement import (
     ModelEnforcer,
     strip_language_tag,
 )
+from kaare_core.paths import ktsb_root
 from kaare_core.tools import work_round
 from kaare_core.tools.executor import execute_tool
 from kaare_core.tools.executor_ha import pop_entity_note, pop_location_results
@@ -110,6 +113,26 @@ def _gap_note_hours() -> float:
         )
     except (TypeError, ValueError):
         return _DEFAULT_GAP_NOTE_HOURS
+
+
+def _reply_lang(user_id: str, user_text: str, recent_user_texts=()) -> str | None:
+    """This turn's language (P142 language switch; DT05-s02: one resolution for the whole turn, `turn_lang`)."""
+    return turn_lang.turn_language(user_id, user_text, recent_user_texts)
+
+
+def _turn_note(lang: str, reply_lang: str | None, previous_activity: datetime | None, omitted_today: int) -> str:
+    """The block right before the new message (P105 6b): the time, a long gap, turns from today not replayed, and the
+    language to reply in (P142 language switch) — last, closest to the message."""
+    return "\n".join(
+        p
+        for p in [
+            _time_block(lang),
+            _gap_note(previous_activity, lang),
+            _t_i18n("gen_older_turns_omitted", lang, n=omitted_today) if omitted_today else "",
+            reply_language_line(reply_lang),
+        ]
+        if p
+    )
 
 
 def _gap_note(previous: datetime | None, lang: str, now: datetime | None = None) -> str:
@@ -269,7 +292,7 @@ _MAX_TOOL_ROUNDS = 6  # max rounds in the tool loop (prevents infinite loop)
 # Model-enforcement detectors (tool-promise-without-call, truncated-think, etc.)
 # live in kaare_core/model_enforcement.py — see ModelEnforcer usage in handle_generate().
 
-_NODES_PATH = Path("/kaare/configs/nodes.yaml")
+_NODES_PATH = ktsb_root() / "configs/nodes.yaml"
 
 # Lock commands in all three supported languages
 _LOCK_COMMANDS = frozenset({"lås", "las", "lock", "lock session", "sperr", "sperr sitzung"})
@@ -336,6 +359,7 @@ def _assemble_messages(
     current_content: str,
     images: list | None,
     user_id: str,
+    lang: str | None = None,
 ) -> list:
     """
     Build the `messages` list sent to the LLM from already-computed context pieces.
@@ -356,7 +380,7 @@ def _assemble_messages(
     `recent_pairs` may be (user, assistant) or (user, assistant, user_ts); with a ts the
     user turn gets a local-time stamp (P105 Phase 6).
     """
-    recent_pairs = _stamp_pairs(recent_pairs, _get_lang(user_id))
+    recent_pairs = _stamp_pairs(recent_pairs, lang or _get_lang(user_id))
     if recent_pairs:
         # First message: static context + LTM + oldest user turn
         static_ctx = "\n\n".join(
@@ -385,18 +409,6 @@ def _assemble_messages(
         messages = [first_msg]
 
     return messages
-
-
-def offered_tool_actions(tools: list) -> dict[str, set[str] | None]:
-    """Tool name → allowed action values (None = the tool has no action enum) for exactly the
-    tools offered in this request. The role's tool list is enforced from this, not left to
-    the model (P120 Phase 1)."""
-    offered: dict[str, set[str] | None] = {}
-    for tool in tools or []:
-        fn = tool.get("function", {})
-        action = fn.get("parameters", {}).get("properties", {}).get("action", {})
-        offered[fn.get("name", "")] = set(action["enum"]) if "enum" in action else None
-    return offered
 
 
 def refuse_unoffered_call(name: str, args: dict, offered: dict, lang: str) -> str | None:
@@ -542,6 +554,19 @@ async def handle_generate(
                 _node_locked = True
 
     print(f"[ROUTER] user_id={user_id} source={source}")
+    # The turn's context for the one gate (P120-u01) — after the voice unlock, which may change who is speaking.
+    _access.enter(_access.make(rid=rid, user_id=user_id, network=network_context or "external",
+                               node_locked=_node_locked, source=source or "user"))
+
+    # DT05-s02 (P142): the turn's language, decided once — the message's, else the user's recent messages', else the
+    # user's own setting; None = the house's. It is THE language of everything below (notes, block markers, tool
+    # descriptions and results, the enforcer's notes), so the model never gets a turn in two languages.
+    _turn_lang = None
+    try:
+        _turn_lang = _reply_lang(user_id, user_text, turn_lang.recent_texts(memory, user_id))
+    except Exception as e:
+        print(f"[ROUTER] turn language failed (non-critical): {e}")
+    lang = _turn_lang or _get_lang(user_id)
 
     # =========================================================
     # LONG-TERM MEMORY: feedback check + verification response + start logging
@@ -593,13 +618,17 @@ async def handle_generate(
 
         print(f"[ROUTER] cloud trigger rid={rid} chars={len(clean_prompt)}")
         memory.add_dialog(role="user", text=work_round.stm_text(user_text, source), user_id=user_id)
-        try:
-            cloud_res = await api_ask_cloud(clean_prompt)
-            text_out = (cloud_res.get("text") or "").strip() if isinstance(cloud_res, dict) else ""
-        except Exception as e:
-            print(f"[ROUTER] cloud exception: {e}")
-            text_out = ""
-        text_out = text_out or _t_i18n("gen_cloud_no_answer", lang)
+        _gate = _access.decide(_access.CLOUD, {"query": clean_prompt}, lang=lang)  # the paid cloud: same gate
+        if not _gate:
+            text_out = _gate.text
+        else:
+            try:
+                cloud_res = await api_ask_cloud(clean_prompt)
+                text_out = (cloud_res.get("text") or "").strip() if isinstance(cloud_res, dict) else ""
+            except Exception as e:
+                print(f"[ROUTER] cloud exception: {e}")
+                text_out = ""
+            text_out = text_out or _t_i18n("gen_cloud_no_answer", lang)
         memory.add_dialog(role="assistant", text=text_out, user_id=user_id)
         spawn(
             ltm.update_response(_ltm_id, response=text_out, outcome="success", model_used="cloud")
@@ -669,7 +698,7 @@ async def handle_generate(
         else _t_i18n("gen_network_local", lang)
     )
 
-    rid_note = _rid_note(user_id, rid, _get_lang(user_id))
+    rid_note = _rid_note(user_id, rid, lang)
 
     # Pending timer notifications — injiseres til brukeren kvitterer (timer: ack)
     pending_note = ""
@@ -765,18 +794,7 @@ async def handle_generate(
     # earlier turns from today that are not replayed (Phase 7 A) are stated in the same block.
     time_note = ""
     try:
-        _omitted_today = _count_today(_omitted_pairs)
-        time_note = "\n".join(
-            p
-            for p in [
-                _time_block(lang),
-                _gap_note(_previous_activity, lang),
-                _t_i18n("gen_older_turns_omitted", lang, n=_omitted_today)
-                if _omitted_today
-                else "",
-            ]
-            if p
-        )
+        time_note = _turn_note(lang, _turn_lang, _previous_activity, _count_today(_omitted_pairs))
     except Exception as e:
         print(f"[ROUTER] time_note failed (non-critical): {e}")
 
@@ -817,6 +835,7 @@ async def handle_generate(
         current_content=current_content,
         images=images,
         user_id=user_id,
+        lang=lang,
     )
 
     # A work-round turn's prompt carries the raw search result — STM keeps only its marker
@@ -827,7 +846,7 @@ async def handle_generate(
     _personality = (_user_rec or {}).get("personality", "standard") or "standard"
     if _user_role == "child" and _personality == "standard":
         _personality = "barnevennlig"
-    _tools = _get_tools_for_role(_user_role, user_id)
+    _tools = _get_tools_for_role(_user_role, user_id, lang=lang)
 
     _kare_cfg = get_llm_config("default")
     _kare_model = get_model(_kare_cfg.get("model_role", "kare"))
@@ -909,6 +928,7 @@ async def handle_generate(
                 user_id=user_id,
                 source=source or "user",
                 time_in_messages=bool(time_note),
+                reply_lang=_turn_lang,
             )
         except Exception as _llm_exc:
             print(f"[ROUTER] LLM call failed (round {round_num + 1}): {_llm_exc}")
@@ -980,6 +1000,7 @@ async def handle_generate(
                         user_id=user_id,
                         source=source or "user",
                         time_in_messages=bool(time_note),
+                        reply_lang=_turn_lang,
                     )
                     _raw_text = (_honest.get("text") or "").strip()
                 except Exception as _hon_exc:
@@ -1003,6 +1024,7 @@ async def handle_generate(
             args = dict(fn.get("arguments", {}))
             args["_user_id"] = user_id
             args["_rid"] = rid
+            args["_lang"] = lang  # DT05-s02: the turn's language — tool results speak it (never logged or shown: «_» key)
             args["_block_ha_write"] = block_ha_write
             args["_source_node"] = source_node
             args["_node_locked"] = _node_locked
@@ -1128,6 +1150,7 @@ async def handle_generate(
                 user_id=user_id,
                 source=source or "user",
                 time_in_messages=bool(time_note),
+                reply_lang=_turn_lang,
             )
             text_out = (_final.get("text") or "").strip()
         except Exception as e:

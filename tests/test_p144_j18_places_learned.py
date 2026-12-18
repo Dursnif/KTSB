@@ -13,6 +13,9 @@ from kaare_core.frigate_user import places_learned as pl
 from kaare_core.frigate_user import store as fstore
 from kaare_core.routers import router_frigate_user as rfu
 
+# The household this test describes has Frigate's heavy modules (m4–m6) on; the shipped template has them off.
+pytestmark = pytest.mark.frigate_household
+
 T0 = 1_800_000_000.0
 DAY = 86400.0
 

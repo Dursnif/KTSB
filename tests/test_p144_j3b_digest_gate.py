@@ -91,7 +91,8 @@ def test_db_is_opened_read_only(db):
 def test_argus_digest_line_goes_through_the_hold():
     with open(argus.__file__) as f:
         src = f.read()
-    assert "digest_add(\n                        digest_hold, digest_buffer" in src and "digest_flush(digest_hold, digest_buffer)" in src
+    # P170 B1: the call sits inside `if fresh_for_digest(dt):` (one indent deeper) — same call, same hold
+    assert "digest_add(\n                            digest_hold, digest_buffer" in src and "digest_flush(digest_hold, digest_buffer)" in src
     assert src.count("batch.append(doc)") == 1  # every line is still indexed
 
 

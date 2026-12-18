@@ -9,6 +9,7 @@ from async_upnp_client.client_factory import UpnpFactory
 from async_upnp_client.profiles.dlna import DmrDevice
 from async_upnp_client.search import async_search
 
+from kaare_core.paths import ktsb_root
 from kaare_core.voice.base import BaseVoiceProvider
 
 log = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ _RENDERER = "urn:schemas-upnp-org:device:MediaRenderer:1"
 # Description URL per host from the last successful discovery (DT04 R0.1). Inside Docker Desktop no SSDP reply reaches
 # the container, but TCP to the renderer works — so a URL found once (e.g. before a move to Docker, or typed in the
 # node dialog) keeps the TV reachable without discovery.
-LOCATIONS_PATH = Path("/kaare/state/voice/dlna_locations.json")
+LOCATIONS_PATH = ktsb_root() / "state/voice/dlna_locations.json"
 
 
 def description_url_of(node: dict) -> str:

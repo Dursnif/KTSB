@@ -16,6 +16,7 @@ DEFAULTS_MB: dict[str, int] = {
     "observations_mb": 5,  # per user: observations.md
     "raw_ha_events_mb": 700,  # logs/raw/ha_events/ (P150 phase 5) — whole day files, oldest first
     "raw_frigate_mqtt_mb": 300,  # logs/raw/frigate_mqtt/ — at least the normalcy window (28 days) is always kept
+    "logs_mb": 2048,  # the ordinary logs in logs/ together (storage.log_limits) — oldest lines first
 }
 
 

@@ -21,6 +21,9 @@ from kaare_core.routers import router_settings
 from kaare_core.users import frigate_consent
 from kaare_core.users import store as ustore
 
+# The household this test describes has Frigate's heavy modules (m4–m6) on; the shipped template has them off.
+pytestmark = pytest.mark.frigate_household
+
 T0 = time.time() - 3 * 3600
 IMG = "aW1hZ2U="  # «image»
 

@@ -5,11 +5,12 @@ Household-level state (home/away mode). Never per-user.
 
 import os
 from datetime import UTC, datetime
-from pathlib import Path
 
 import yaml
 
-_STATE_PATH = Path("/kaare/state/household_state.yaml")
+from kaare_core.paths import ktsb_root
+
+_STATE_PATH = ktsb_root() / "state/household_state.yaml"
 
 _DEFAULTS = {
     "mode": "home",

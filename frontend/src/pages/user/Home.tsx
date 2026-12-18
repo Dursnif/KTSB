@@ -12,6 +12,40 @@ type Message = { role: "user" | "kare"; text: string; trace?: TraceStep[]; image
 
 const IMAGE_URL_RE = /\/api\/(image|card)\/([a-zA-Z0-9_-]+)/g;
 
+// The one way the chat loads a protected picture or card: the login in the Authorization header, never in the URL
+// (N54 — a login token in a picture URL put working logins in the access log and the browser history).
+function authFetch(path: string): Promise<Response> {
+  const token = sessionStorage.getItem("kaare_token") ?? "";
+  return fetch(`${API_BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    .then(r => (r.ok ? r : Promise.reject(new Error(String(r.status)))));
+}
+
+// A chat picture (/api/image/<id>) loaded with authFetch → object URL; freed again when the picture leaves the page.
+function AuthImage({ path, onOpen }: { path: string; onOpen: (src: string) => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let made: string | null = null;
+    authFetch(path)
+      .then(r => r.blob())
+      .then(b => { if (alive) { made = URL.createObjectURL(b); setUrl(made); } })
+      .catch(() => { /* a missing or foreign picture simply is not shown, as before */ });
+    return () => { alive = false; if (made) URL.revokeObjectURL(made); };
+  }, [path]);
+  if (!url) return null;
+  return (
+    <img
+      src={url}
+      alt=""
+      onClick={() => onOpen(url)}
+      style={{
+        display: "block", maxWidth: "100%", borderRadius: 10,
+        marginTop: 8, marginBottom: 4, cursor: "pointer",
+      }}
+    />
+  );
+}
+
 // P151: a card KTSB rendered by code (a recipe). Fetched with the login, shown in a sandboxed frame — no script in
 // the card can run; the frame grows to the card's height once it has loaded.
 function CardFrame({ path }: { path: string }) {
@@ -19,10 +53,9 @@ function CardFrame({ path }: { path: string }) {
   const [failed, setFailed] = useState(false);
   const [height, setHeight] = useState(420);
   useEffect(() => {
-    const token = sessionStorage.getItem("kaare_token") ?? "";
     let alive = true;
-    fetch(`${API_BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
-      .then(r => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+    authFetch(path)
+      .then(r => r.text())
       .then(t => { if (alive) setHtml(t); })
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
@@ -56,7 +89,6 @@ function renderKareText(text: string, onImageClick: (src: string) => void) {
   let last = 0;
   let match;
   IMAGE_URL_RE.lastIndex = 0;
-  const token = sessionStorage.getItem("kaare_token") ?? "";
   while ((match = IMAGE_URL_RE.exec(text)) !== null) {
     if (match.index > last) parts.push(text.slice(last, match.index));
     if (match[1] === "card") {
@@ -64,19 +96,7 @@ function renderKareText(text: string, onImageClick: (src: string) => void) {
       last = match.index + match[0].length;
       continue;
     }
-    const fullSrc = `${API_BASE}${match[0]}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
-    parts.push(
-      <img
-        key={match.index}
-        src={fullSrc}
-        alt=""
-        onClick={() => onImageClick(fullSrc)}
-        style={{
-          display: "block", maxWidth: "100%", borderRadius: 10,
-          marginTop: 8, marginBottom: 4, cursor: "pointer",
-        }}
-      />
-    );
+    parts.push(<AuthImage key={match.index} path={match[0]} onOpen={onImageClick} />);
     last = match.index + match[0].length;
   }
   if (last < text.length) parts.push(text.slice(last));
@@ -373,6 +393,9 @@ export default function Home() {
   const [inputFocused, setInputFocused] = useState(false);
   const [sttEnabled, setSttEnabled]     = useState(true);
   const bottomRef                        = useRef<HTMLDivElement>(null);
+  const messagesRef                      = useRef<HTMLDivElement>(null);
+  const stickRef                         = useRef(true);
+  const initialScrollDoneRef             = useRef(false);
   const pollRef                          = useRef<ReturnType<typeof setInterval> | null>(null);
   const fileInputRef                     = useRef<HTMLInputElement>(null);
   const textareaRef                      = useRef<HTMLTextAreaElement>(null);
@@ -441,9 +464,43 @@ export default function Home() {
     return () => clearInterval(id);
   }, []);
 
+  // Keep the chat pinned to the bottom. On open, jump instantly (a smooth scroll over the
+  // whole history gets cut short), and stay pinned while late content (images, cards, trace)
+  // grows the list — unless the user has scrolled up to read.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading]);
+    const el = messagesRef.current;
+    if (!el) return;
+    // Only a move UP releases the pin: content growing (images/cards loading, browser scroll
+    // anchoring) fires scroll events too, but never lowers scrollTop.
+    let lastTop = el.scrollTop;
+    const onScroll = () => {
+      const top = el.scrollTop;
+      if (top < lastTop - 2) stickRef.current = false;
+      if (el.scrollHeight - top - el.clientHeight < 80) stickRef.current = true;
+      lastTop = top;
+    };
+    const pin = () => {
+      if (!stickRef.current) return;
+      el.scrollTop = el.scrollHeight;
+      lastTop = el.scrollTop;
+    };
+    const ro = new ResizeObserver(pin);
+    Array.from(el.children).forEach(c => ro.observe(c));
+    const mo = new MutationObserver(records => {
+      for (const r of records) r.addedNodes.forEach(n => { if (n instanceof Element) ro.observe(n); });
+      pin();
+    });
+    mo.observe(el, { childList: true });
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => { ro.disconnect(); mo.disconnect(); el.removeEventListener("scroll", onScroll); };
+  }, []);
+
+  useEffect(() => {
+    if (!historyLoaded || !stickRef.current) return;
+    const first = !initialScrollDoneRef.current;
+    initialScrollDoneRef.current = true;
+    bottomRef.current?.scrollIntoView({ behavior: first ? "auto" : "smooth" });
+  }, [messages, loading, historyLoaded]);
 
   // Grow textarea up to ~5 lines, then show scrollbar
   useEffect(() => {
@@ -505,6 +562,7 @@ export default function Home() {
 
     const base64Images = imagesToSend.map(url => url.split(",")[1]);
 
+    stickRef.current = true;
     setMessages(m => [...m, { role: "user", text, images: imagesToSend }]);
     setLoading(true);
     setMkComment(null);
@@ -595,7 +653,7 @@ export default function Home() {
       `}</style>
 
       <div style={S.page}>
-        <div style={S.messages}>
+        <div ref={messagesRef} style={S.messages}>
           <div style={{
             alignSelf: "center",
             color: "#7c4faa",

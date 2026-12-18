@@ -20,8 +20,9 @@ from pathlib import Path
 import yaml
 
 from kaare_core.memory import learning_store
+from kaare_core.paths import ktsb_root
 
-KAARE_ROOT = Path("/kaare")
+KAARE_ROOT = ktsb_root()
 CONFIG_DIR = KAARE_ROOT / "configs"
 
 _CODE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".sh", ".md"}

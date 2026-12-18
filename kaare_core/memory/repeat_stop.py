@@ -22,11 +22,12 @@ from datetime import date as _date
 from pathlib import Path
 
 from kaare_core import weights
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.i18n import t
 
 logger = logging.getLogger(__name__)
 
-REFLECTIONS_BASE = Path("/kaare/state/memory/reflections")
+REFLECTIONS_BASE = ktsb_root() / "state/memory/reflections"
 LOOKBACK_NIGHTS = 8
 STOP_AT_NIGHT = 3  # D6: «maks 3 ganger … før det stoppes»
 WORRY_PER_REPEAT = 0.1  # W9 small step; repetition raises the urge to ask, never the belief (D5)

@@ -14,13 +14,15 @@ import asyncio
 import logging
 import sys
 import time
+from pathlib import Path
 
 import httpx
 import yaml
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kaare_core.config import apply_agent_pool
 from kaare_core.config import get_model as _get_model
+from kaare_core.paths import ktsb_root
 
 logging.basicConfig(
     level=logging.INFO,
@@ -29,7 +31,7 @@ logging.basicConfig(
 )
 log = logging.getLogger("warmup")
 
-_LLM_YAML = "/kaare/configs/llm.yaml"
+_LLM_YAML = f"{ktsb_root()}/configs/llm.yaml"
 
 CONTAINER_WAIT_TIMEOUT = 120
 CONTAINER_POLL_INTERVAL = 3

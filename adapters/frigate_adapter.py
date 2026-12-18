@@ -6,11 +6,12 @@ import logging
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import httpx
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from kaare_core.config import get_service as _svc
 from kaare_core.config import now_local
 from kaare_core.domain.frigate_store import camera_config

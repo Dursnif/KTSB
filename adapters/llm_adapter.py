@@ -36,14 +36,16 @@ from kaare_core.llm_fallback import (
     should_retry_main,
     update_last_failure,
 )
+from kaare_core.llm_url import vllm_url as _vllm_url  # DT05 fix: the one vLLM address builder
 from kaare_core.memory import knowledge_store as _ks
 from kaare_core.memory import memory_prompt as _memory_prompt
 from kaare_core.model_lock import lock_agent_pool, pool_order
 from kaare_core.ollama_tool_rescue import post_chat
+from kaare_core.paths import ktsb_root
 from kaare_core.think_strip import strip_think_block
 from kaare_core.tools.agenda import agenda_prompt_line as _agenda_prompt_line
 from kaare_core.tools.household_state import household_mode_block as _household_mode_block
-from kaare_core.tools.i18n import get_lang, get_user_lang_override, t
+from kaare_core.tools.i18n import get_lang, get_speech_lang, get_user_lang_override, t
 from kaare_core.tools.think_cache import extract_conclusion, log_think
 from kaare_core.users import store as _store
 from kaare_core.users import user_knowledge as _user_knowledge
@@ -57,8 +59,8 @@ from kaare_core.users.profile_manager import (
 
 logger = logging.getLogger(__name__)
 
-_LLM_CALLS_LOG = "/kaare/logs/llm_calls.log"
-GPU_LOCK_PATH = "/kaare/runtime/gpu.lock"
+_LLM_CALLS_LOG = f"{ktsb_root()}/logs/llm_calls.log"
+GPU_LOCK_PATH = f"{ktsb_root()}/runtime/gpu.lock"
 
 # Serializes concurrent ask_llm / ask_llm_with_tools calls to vLLM.
 # Lazy-initialized because asyncio.Lock() requires a running event loop.
@@ -142,7 +144,7 @@ def _kare_is_busy() -> bool:
 # Config
 # -------------------------------------------------
 
-CFG_PATH = "/kaare/configs/llm.yaml"
+CFG_PATH = f"{ktsb_root()}/configs/llm.yaml"
 CFG = apply_agent_pool(yaml.safe_load(Path(CFG_PATH).read_text(encoding="utf-8")))
 
 
@@ -163,19 +165,19 @@ def _load_text(path: str) -> str:
 
 
 _PERSONALITY_CORES: dict[str, str] = {
-    "nb": _load_text("/kaare/configs/personality_core.md"),
-    "en": _load_text("/kaare/configs/personality_core_en.md"),
-    "de": _load_text("/kaare/configs/personality_core_de.md"),
+    "nb": _load_text(f"{ktsb_root()}/configs/personality_core.md"),
+    "en": _load_text(f"{ktsb_root()}/configs/personality_core_en.md"),
+    "de": _load_text(f"{ktsb_root()}/configs/personality_core_de.md"),
 }
 _PERSONALITY_CORES_LETVEKT: dict[str, str] = {
-    "nb": _load_text("/kaare/configs/personality_core_letvekt.md"),
-    "en": _load_text("/kaare/configs/personality_core_letvekt_en.md"),
-    "de": _load_text("/kaare/configs/personality_core_letvekt_de.md"),
+    "nb": _load_text(f"{ktsb_root()}/configs/personality_core_letvekt.md"),
+    "en": _load_text(f"{ktsb_root()}/configs/personality_core_letvekt_en.md"),
+    "de": _load_text(f"{ktsb_root()}/configs/personality_core_letvekt_de.md"),
 }
 _PERSONALITY_CORES_MINIMAL: dict[str, str] = {
-    "nb": _load_text("/kaare/configs/personality_core_minimal.md"),
-    "en": _load_text("/kaare/configs/personality_core_minimal_en.md"),
-    "de": _load_text("/kaare/configs/personality_core_minimal_de.md"),
+    "nb": _load_text(f"{ktsb_root()}/configs/personality_core_minimal.md"),
+    "en": _load_text(f"{ktsb_root()}/configs/personality_core_minimal_en.md"),
+    "de": _load_text(f"{ktsb_root()}/configs/personality_core_minimal_de.md"),
 }
 
 
@@ -193,14 +195,14 @@ _PERSONALITY_CORE = _PERSONALITY_CORES["nb"]
 
 # Laster alle adferds-varianter fra configs/personalities/*.md ved oppstart
 _PERSONALITIES: dict[str, str] = {}
-for _p in _glob.glob("/kaare/configs/personalities/*.md"):
+for _p in _glob.glob(f"{ktsb_root()}/configs/personalities/*.md"):
     _key = os.path.splitext(os.path.basename(_p))[0]
     _text = _load_text(_p)
     if _text:
         _PERSONALITIES[_key] = _text
 
 # Fallback: gammel personality_behavior.md hvis ingen varianter finnes
-_PERSONALITY_BEHAVIOR_FALLBACK = _load_text("/kaare/configs/personality_behavior.md")
+_PERSONALITY_BEHAVIOR_FALLBACK = _load_text(f"{ktsb_root()}/configs/personality_behavior.md")
 if not _PERSONALITIES and _PERSONALITY_BEHAVIOR_FALLBACK:
     _PERSONALITIES["standard"] = _PERSONALITY_BEHAVIOR_FALLBACK
 
@@ -208,10 +210,10 @@ if not _PERSONALITIES and _PERSONALITY_BEHAVIOR_FALLBACK:
 _PERSONALITIES_EN: dict[str, str] = {}
 _PERSONALITIES_DE: dict[str, str] = {}
 for _name in ("standard", "barnevennlig", "detaljert", "formell"):
-    _t = _load_text(f"/kaare/configs/personalities/{_name}_en.md")
+    _t = _load_text(f"{ktsb_root()}/configs/personalities/{_name}_en.md")
     if _t:
         _PERSONALITIES_EN[_name] = _t
-    _t = _load_text(f"/kaare/configs/personalities/{_name}_de.md")
+    _t = _load_text(f"{ktsb_root()}/configs/personalities/{_name}_de.md")
     if _t:
         _PERSONALITIES_DE[_name] = _t
 
@@ -226,7 +228,7 @@ def _get_personality_variant(variant: str, lang: str) -> str:
     return _PERSONALITIES.get(variant, "")
 
 
-_SETTINGS_PATH = "/kaare/configs/settings.yaml"
+_SETTINGS_PATH = f"{ktsb_root()}/configs/settings.yaml"
 _LOKASJON_BLOKK: dict[str, str] = {"nb": "", "en": "", "de": ""}
 _ASSISTANT_NAME_BLOKK: dict[str, str] = {"nb": "", "en": "", "de": ""}
 _LANGUAGE_BLOKK = ""
@@ -263,17 +265,27 @@ def _kare_lang_instruction(lang: str) -> str:
     return base + _LANG_TAG_INSTRUCTION
 
 
-def _language_block_for(user_id: str = "") -> str:
-    """Reply-language instruction: the user's own language if set, else the installation's
-    kare_language (_LANGUAGE_BLOKK, any of the GUI languages)."""
-    override = get_user_lang_override(user_id)
+def _language_block_for(user_id: str = "", reply_lang: str | None = None) -> str:
+    """Reply-language instruction: this turn's language when known (P142 language switch), else the user's own language
+    if set, else the installation's kare_language (_LANGUAGE_BLOKK, any of the GUI languages)."""
+    override = reply_lang or get_user_lang_override(user_id)
     return _kare_lang_instruction(override) if override else _LANGUAGE_BLOKK
 
 
-def _personality_core_for(user_id: str = "") -> str:
-    """Core personality in the user's own language if set — same mode as the installation. A custom
-    (egendefinert) core exists in one language only and is used as is."""
-    override = get_user_lang_override(user_id)
+def reply_language_line(code: str | None) -> str:
+    """The code-built line right before the user's message (P142 language switch, beside the time — P105 6b): reply to
+    THIS message in `code`. nb/en/de have their own text (written in that language); another GUI language uses its
+    «always reply in …» sentence; None = the installation's language."""
+    code = code or get_speech_lang()
+    if code in ("nb", "en", "de"):
+        return t("gen_reply_language_now", code)
+    return _KARE_LANGUAGE_MAP.get(code, f"Reply in {code}.")
+
+
+def _personality_core_for(user_id: str = "", reply_lang: str | None = None) -> str:
+    """Core personality in this turn's language when known, else the user's own language if set — same mode as the
+    installation. A custom (egendefinert) core exists in one language only and is used as is."""
+    override = reply_lang or get_user_lang_override(user_id)
     if not override or _PERSONALITY_MODE == "egendefinert":
         return _PERSONALITY_CORE
     return _get_personality_core(override, _PERSONALITY_MODE)
@@ -300,7 +312,7 @@ try:
     _PERSONALITY_MODE = _settings.get("personality_mode", "standard")
     if _PERSONALITY_MODE == "egendefinert":
         _PERSONALITY_CORE = _load_text(
-            "/kaare/configs/personality_core_custom.md"
+            f"{ktsb_root()}/configs/personality_core_custom.md"
         ) or _get_personality_core(_lang, "standard")
     else:
         _PERSONALITY_CORE = _get_personality_core(_lang, _PERSONALITY_MODE)
@@ -477,7 +489,7 @@ def _load_user_obs(user_id: str, lang: str = "nb") -> str:
 
     if not user_id or user_id == "global":
         return ""
-    path = Path(f"/kaare/state/users/{user_id}/observations.md")
+    path = Path(f"{ktsb_root()}/state/users/{user_id}/observations.md")
     if not path.exists():
         return ""
     try:
@@ -555,6 +567,26 @@ def is_stranger(user_id: str) -> bool:
         return bool(rec and rec.get("role") == "stranger")
     except Exception:
         return False
+
+
+def _tools_for_role(role: str, user_id: str) -> list:
+    """The tools this user's role is offered (the same list the chat turn uses)."""
+    # config imports tools.definitions — read per call
+    from kaare_core.config import get_tools_for_role  # noqa: PLC0415
+
+    return get_tools_for_role(role, user_id)
+
+
+def _search_offer_block(user_id: str, lang: str = "nb") -> str:
+    """P142 honesty (d): the owner's ask — answer from training honestly AND offer, in the same answer, to verify it with a
+    search. Only for a role that has `web_search` (the child has only the local wiki; the library's «online» asks a cloud
+    model, no source — neither is a search). The text depends only on the language: byte-stable per role and language, so
+    the prefix cache holds between turns."""
+    try:
+        names = {str((tl.get("function") or {}).get("name") or "") for tl in _tools_for_role(_get_user_role(user_id), user_id)}
+    except Exception:
+        return ""
+    return t("llm_search_offer", lang) if "web_search" in names else ""
 
 
 def _get_user_role(user_id: str) -> str:
@@ -656,6 +688,7 @@ def _build_system(
     user_id: str = "",
     include_time: bool = True,
     relevant: str = "",
+    reply_lang: str | None = None,
 ) -> str:
     """
     Kombiner kjerne, adferds-variant, lokasjon, nåværende tid og operasjonell
@@ -669,8 +702,11 @@ def _build_system(
     _time_block() sist — endres hvert minutt og ville ugyldiggjort KV-cache.
     include_time=False: the caller places the time itself (chat path, P105 Phase 6b —
     directly before the new message, after the replayed turns).
+    reply_lang: this turn's language as code read it (P142 language switch) — core, behaviour and language block follow
+    it; None = as before (the user's own language, else the installation's).
     """
-    lang = get_lang(user_id)
+    reply_lang = reply_lang if reply_lang in ("nb", "en", "de") else None
+    lang = reply_lang or get_lang(user_id)
     base = _resolve_lang_dict(base, lang)
     # Knowledge boundary (P120): an untrusted stranger learns nothing about the house or its
     # people — no self-image (it mentions people), Kåre's notes, household members, away
@@ -700,6 +736,7 @@ def _build_system(
     kare_reminders = _load_kare_reminders(lang)
     current_user = _current_user_block(user_id, lang)
     role_age = _build_role_age_block(_get_user_role(user_id), lang)
+    search_offer = _search_offer_block(user_id, lang)
 
     _household_mode = _household_mode_block()
     _situational = _build_situational_context(user_id, lang)
@@ -712,12 +749,13 @@ def _build_system(
         p
         for p in [
             _ASSISTANT_NAME_BLOKK.get(lang) or _ASSISTANT_NAME_BLOKK.get("nb", ""),
-            _personality_core_for(user_id),
+            _personality_core_for(user_id, reply_lang),
             current_user,
             role_age,
+            search_offer,  # P142 honesty (d): offer to verify a training answer with a search
             behavior,
             _LOKASJON_BLOKK.get(lang) or _LOKASJON_BLOKK.get("nb", ""),
-            _language_block_for(user_id),
+            _language_block_for(user_id, reply_lang),
             (base or "").strip(),
             personality_self,
             kare_reminders,
@@ -1154,7 +1192,7 @@ async def _call_vllm_chat(
 
     async with httpx.AsyncClient(timeout=timeout) as client:
         r = await client.post(
-            f"{base_url}/v1/chat/completions",
+            _vllm_url(base_url, "/v1/chat/completions"),
             json=payload,
             headers={"x-kaare-source": "kaare", **({"Authorization": f"Bearer {api_key}"} if api_key else {})},
         )
@@ -1324,6 +1362,11 @@ async def _call_ollama(
 # -------------------------------------------------
 
 
+def _fallback_base_url(cfg_fb: dict) -> str:
+    """Where the 9B fallback runs: llm.yaml `fallback.base_url`, else its model role's address in services.yaml (ollama.<role>)."""
+    return cfg_fb.get("base_url") or get_service("ollama", cfg_fb.get("model_role", "miss_kare")) or ""
+
+
 async def ask_llm(
     prompt: str,
     raw_prompt: str | None = None,
@@ -1438,8 +1481,10 @@ async def ask_llm(
     # ── 9B fallback (generate endpoint) ──────────────────────────────────────
     if in_fallback and CFG.get("fallback", {}).get("enabled", True):
         cfg_fb = CFG.get("fallback", {})
-        fb_base_url = cfg_fb.get("base_url", "http://127.0.0.1:11445")
+        fb_base_url = _fallback_base_url(cfg_fb)
         try:
+            if not fb_base_url:  # no address anywhere = no fallback; same path and answer as a fallback that is down
+                raise LookupError("no fallback address (llm.yaml fallback.base_url / services.yaml ollama.<model_role>)")
             async with lock_agent_pool(pool_order(fb_base_url), "kare_fallback") as fb_inst_url:
                 result = await _call_ollama(
                     role="llm_fallback",
@@ -1464,7 +1509,7 @@ async def ask_llm(
                 )
                 return result
         except Exception as e:
-            logger.warning("llm_router: 9B fallback feilet (%s)", e)
+            logger.warning("llm_router: 9B fallback feilet (%s) rid=%s", e, rid)
 
     return {
         "ok": False,
@@ -1498,6 +1543,7 @@ async def ask_llm_with_tools(
     time_in_messages: bool = False,
     disable_thinking: bool = False,
     relevance_query: str | None = None,
+    reply_lang: str | None = None,
 ) -> dict[str, Any]:
     """
     Tool-calling via Ollama /api/chat.
@@ -1550,6 +1596,7 @@ async def ask_llm_with_tools(
         user_id=user_id,
         include_time=not time_in_messages,
         relevant=relevant,
+        reply_lang=reply_lang,  # P142 language switch: this turn's language, as the chat turn read it
     )
     full_messages = ([{"role": "system", "content": system}, *messages]) if system else messages
 
@@ -1752,7 +1799,7 @@ async def ask_llm_with_tools(
     # ── 9B fallback (chat endpoint) ───────────────────────────────────────────
     if in_fallback:
         cfg_fb = CFG.get("fallback", {})
-        fb_url = cfg_fb.get("base_url", "http://127.0.0.1:11445")
+        fb_url = _fallback_base_url(cfg_fb)
         fb_model = _get_model(cfg_fb.get("model_role", "miss_kare"))
         fb_options = cfg_fb.get("options", {})
         fb_timeout = float(cfg_fb.get("timeout", 60.0))
@@ -1780,6 +1827,8 @@ async def ask_llm_with_tools(
         tools_fb = _filter_tools_by_tier_ceiling(tools, fb_tool_ceiling)
 
         try:
+            if not fb_url:  # no address anywhere = no fallback; same path and answer as a fallback that is down
+                raise LookupError("no fallback address (llm.yaml fallback.base_url / services.yaml ollama.<model_role>)")
             async with lock_agent_pool(pool_order(fb_url), "kare_fallback") as fb_inst_url:
                 payload_fb: dict = {
                     "model": fb_model,
@@ -1817,7 +1866,7 @@ async def ask_llm_with_tools(
             }
 
         except Exception as e:
-            logger.warning("ask_llm_with_tools: 9B fallback feilet (%s)", e)
+            logger.warning("ask_llm_with_tools: 9B fallback feilet (%s) rid=%s", e, rid)
 
     return {
         "ok": False,
@@ -1857,7 +1906,7 @@ async def _call_cloud_brief(prompt: str) -> dict[str, Any]:
     Used only as last resort when the local kare model is down.
     Never receives STM context — raw user text only.
     """
-    env = _load_env_file("/kaare/configs/nvidia.env")
+    env = _load_env_file(f"{ktsb_root()}/configs/nvidia.env")
     api_key = env.get("CLOUD_API_KEY") or env.get("NVIDIA_API_KEY", "")
     if not api_key:
         return {"ok": False, "error": "no_api_key", "text": ""}
@@ -1925,7 +1974,7 @@ async def _call_huggingface_chat(
     commentary, never a tool-using participant). Returns the same shape as
     _call_vllm_chat so callers can treat all providers uniformly.
     """
-    env = _load_env_file("/kaare/configs/nvidia.env")
+    env = _load_env_file(f"{ktsb_root()}/configs/nvidia.env")
     api_key = env.get(api_key_env) or env.get("CLOUD_API_KEY") or env.get("NVIDIA_API_KEY", "")
     if not api_key:
         return {"ok": False, "error": "no_api_key", "text": "", "tool_calls": None}
@@ -1964,7 +2013,7 @@ async def _call_huggingface_chat(
     return result
 
 
-_LLM_KEYS_FILE = "/kaare/configs/llm_keys.env"  # API keys the GUI writes for model roles (Settings → LLM/Models)
+_LLM_KEYS_FILE = f"{ktsb_root()}/configs/llm_keys.env"  # API keys the GUI writes for model roles (Settings → LLM/Models)
 
 
 def _role_api_key(role: str, cfg: dict) -> str:
@@ -1995,7 +2044,7 @@ async def ask_llm_cloud(prompt: str) -> dict[str, Any]:
     Provider and URL come from configs/llm.yaml [cloud].
     API key is read from configs/nvidia.env (CLOUD_API_KEY).
     """
-    env = _load_env_file("/kaare/configs/nvidia.env")
+    env = _load_env_file(f"{ktsb_root()}/configs/nvidia.env")
     api_key = env.get("CLOUD_API_KEY") or env.get("NVIDIA_API_KEY", "")
     if not api_key:
         return {"ok": False, "error": "no_api_key", "text": ""}
@@ -2463,26 +2512,26 @@ def reload_config() -> list[str]:
         _s2 = yaml.safe_load(Path(_SETTINGS_PATH).read_text(encoding="utf-8")) or {}
         _PERSONALITY_MODE = _s2.get("personality_mode", "standard")
         _rl_lang = _s2.get("kare_language") or _s2.get("language", "nb")
-        _PERSONALITY_CORES["nb"] = _load_text("/kaare/configs/personality_core.md")
-        _PERSONALITY_CORES["en"] = _load_text("/kaare/configs/personality_core_en.md")
-        _PERSONALITY_CORES["de"] = _load_text("/kaare/configs/personality_core_de.md")
-        _PERSONALITY_CORES_LETVEKT["nb"] = _load_text("/kaare/configs/personality_core_letvekt.md")
+        _PERSONALITY_CORES["nb"] = _load_text(f"{ktsb_root()}/configs/personality_core.md")
+        _PERSONALITY_CORES["en"] = _load_text(f"{ktsb_root()}/configs/personality_core_en.md")
+        _PERSONALITY_CORES["de"] = _load_text(f"{ktsb_root()}/configs/personality_core_de.md")
+        _PERSONALITY_CORES_LETVEKT["nb"] = _load_text(f"{ktsb_root()}/configs/personality_core_letvekt.md")
         _PERSONALITY_CORES_LETVEKT["en"] = _load_text(
-            "/kaare/configs/personality_core_letvekt_en.md"
+            f"{ktsb_root()}/configs/personality_core_letvekt_en.md"
         )
         _PERSONALITY_CORES_LETVEKT["de"] = _load_text(
-            "/kaare/configs/personality_core_letvekt_de.md"
+            f"{ktsb_root()}/configs/personality_core_letvekt_de.md"
         )
-        _PERSONALITY_CORES_MINIMAL["nb"] = _load_text("/kaare/configs/personality_core_minimal.md")
+        _PERSONALITY_CORES_MINIMAL["nb"] = _load_text(f"{ktsb_root()}/configs/personality_core_minimal.md")
         _PERSONALITY_CORES_MINIMAL["en"] = _load_text(
-            "/kaare/configs/personality_core_minimal_en.md"
+            f"{ktsb_root()}/configs/personality_core_minimal_en.md"
         )
         _PERSONALITY_CORES_MINIMAL["de"] = _load_text(
-            "/kaare/configs/personality_core_minimal_de.md"
+            f"{ktsb_root()}/configs/personality_core_minimal_de.md"
         )
         if _PERSONALITY_MODE == "egendefinert":
             _PERSONALITY_CORE = _load_text(
-                "/kaare/configs/personality_core_custom.md"
+                f"{ktsb_root()}/configs/personality_core_custom.md"
             ) or _get_personality_core(_rl_lang, "standard")
         else:
             _PERSONALITY_CORE = _get_personality_core(_rl_lang, _PERSONALITY_MODE)
@@ -2492,7 +2541,7 @@ def reload_config() -> list[str]:
 
     try:
         new_p: dict[str, str] = {}
-        for _pp in _glob.glob("/kaare/configs/personalities/*.md"):
+        for _pp in _glob.glob(f"{ktsb_root()}/configs/personalities/*.md"):
             _key = os.path.splitext(os.path.basename(_pp))[0]
             _text = _load_text(_pp)
             if _text:

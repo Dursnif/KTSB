@@ -35,13 +35,14 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from kaare_core.config import get_local_tz, now_local
+from kaare_core.paths import ktsb_root
 
 log = logging.getLogger("night_runner")
 
-_BASE = Path("/kaare")
+_BASE = ktsb_root()
 _SETTINGS_PATH = _BASE / "configs" / "settings.yaml"
 _SEQUENCE_SCRIPT = Path(__file__).resolve().with_name("kaare_night_sequence.py")
 LAST_RUN_PATH = _BASE / "state" / "night_sequence_last.json"

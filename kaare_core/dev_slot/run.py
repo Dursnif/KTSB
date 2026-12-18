@@ -16,15 +16,17 @@ import sys
 import time
 from pathlib import Path
 
+from kaare_core import access
 from kaare_core.dev_slot import collect, consolidate, steps
 from kaare_core.dev_slot.config import get_dev_slot_config
 from kaare_core.memory import learning_store
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.i18n import get_lang
 
 log = logging.getLogger("dev_slot")
 
 STEPS = ("S0", "janus", "S1", "S2", "S3", "S6", "S5")
-_MEETING_LOCK = Path("/kaare/state/meeting_active.lock")
+_MEETING_LOCK = ktsb_root() / "state/meeting_active.lock"
 
 
 def progress(code: str) -> None:
@@ -39,11 +41,18 @@ def progress(code: str) -> None:
 
 
 async def main(*, report_dir: Path | None = None) -> Path | None:
+    """The dev slot in its own access scope (s06 R11)."""
+    with access.scope():
+        return await _main_scoped(report_dir=report_dir)
+
+
+async def _main_scoped(*, report_dir: Path | None = None) -> Path | None:
     cfg = get_dev_slot_config()
     lang = get_lang("global")
     ms = int(time.time() * 1000)
     run_id = f"slot-{ms}"
     rid = f"rid-meet-{ms}"
+    access.system(access.KARE, rid=rid, source="dev_slot")  # KTSB's own job: the gate's fixed list (P120-u01)
     budget = steps.Budget(cfg["time_budget_minutes"])
     log.info(
         "dev slot %s starting (budget %d min, %d topics, rid %s)",

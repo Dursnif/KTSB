@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-KAARE_BASE = Path("/kaare")
+KAARE_BASE = Path(__file__).resolve().parents[2]  # this service runs without kaare_core
 
 SETTINGS_PATH = KAARE_BASE / "configs" / "settings.yaml"
 SERVICES_PATH = KAARE_BASE / "configs" / "services.yaml"

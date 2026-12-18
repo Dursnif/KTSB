@@ -9,23 +9,93 @@ important — what was not run. Nothing here is a promise about your machine.
 ## Where it runs every day
 
 The developer's own house, on Linux with two NVIDIA GPUs and a 27B main agent. That install runs directly on the
-machine (systemd), **not in Docker**. Every feature runs there first, with real users, a real Home Assistant, a real
-Frigate and real screens and speakers.
+machine (systemd), **not in Docker**. Features run there before a release, with real users, a real Home Assistant, a
+real Frigate and real screens and speakers. What only exists in a Docker install or a first-time setup cannot run there; it is
+tested in clean Docker installs instead, and the log below says so.
 
-## The release test machine
+## The release test machines
 
-The Docker release is tested on a separate machine, set up the way a stranger would:
+The Docker release is tested in clean installs, set up the way a stranger would. Until v1.11.1 that was one Windows PC. For
+v1.12.0 two Linux machines were added:
 
-| | |
-|---|---|
-| OS | Windows 11 Pro, Docker Desktop on WSL2 |
-| CPU / RAM | AMD laptop CPU (8 cores / 16 threads), 32 GB RAM |
-| GPU | **None that Docker can use** (an AMD integrated GPU only) → the built-in Ollama runs on CPU |
-| Main agent | The house's 27B over the network for the chat tests (a GUI-configured address, like any LLM server in your LAN); the 9B on that CPU for the default path |
-| Integrations | A small test Home Assistant and a dummy Plex in their own containers; the house's Frigate read over the network; a one-way MQTT relay for camera events (inbound only) |
-| Screens and speakers | A Google TV in a test room, a Nest Hub, a Samsung TV (DLNA) |
+| | Windows PC | Linux PC | Linux mini PC |
+|---|---|---|---|
+| OS | Windows 11 Pro, Docker Desktop on WSL2 | Ubuntu 24.04, Docker Engine 29.10 | Ubuntu 26.04, Docker Engine 29.9 |
+| CPU / RAM | AMD laptop CPU (8 cores / 16 threads), 32 GB (Docker sees about 15 GB) | Intel Core Ultra 7, 62 GB | Intel Core Ultra 5, 30 GB |
+| GPU | **None that Docker can use** (AMD integrated GPU) | NVIDIA, found by setup, but **no container used it** | Intel integrated GPU, not used by KTSB |
+| What else runs there | Other test installs | The house's own KTSB, outside Docker | The house's camera server, stopped during the final test |
+
+The main agent in the chat tests was the house's 27B over the network, like any LLM server in your LAN. On the Windows PC there
+is also a small test Home Assistant and a dummy Plex. The v1.11 rounds below used the Windows PC only, with the 9B on its CPU, the
+house's Frigate read over the network, a one-way MQTT relay for camera events, a Google TV, a Nest Hub and a Samsung TV (DLNA).
 
 ---
+
+## v1.12.0 — December 2026
+
+| What was tested | Windows PC | Linux PC | Linux mini PC ¹ |
+|---|---|---|---|
+| Fresh install from the bundle: 13 containers, no restarts, no errors from KTSB in the logs ² | ✅ | ✅ | ✅ |
+| KTSB writes only inside its own folder and Docker volumes | ✅ | ✅ | ✅ |
+| One-time login code: shown by setup and in the start log, the old PIN 1234 refused, the code dead after use | ✅ | ✅ | ✅ |
+| Setup picks the right profile | ✅ `medium` (AMD) | ✅ `full` (NVIDIA), `medium` with the NVIDIA tool hidden | ✅ `medium` (Intel; v1.11.1 wrongly chose `full`) |
+| The access check, run inside the install: a stranger refused, the household and an admin let through ³ | ✅ | ✅ | — |
+| Chat answer from a 27B at a vLLM address ending in `/v1` | ✅ | ✅ | — |
+| A timer set and fired after 60 seconds (as a chat message; no speaker there) | — | ✅ | — |
+| Cloud switched off with a key saved: refused at once with a clear text, nothing sent | — | ✅ | — |
+| The search engine starts from an empty folder, no restart loop | — | ✅ | — |
+| After the update button, the install files still belong to the user, so `setup.sh` still runs | — | — | ❌ in candidate 2, fixed in candidate 3 |
+| Where a connection comes from | hidden by Docker Desktop: KTSB asks «At home or not?» | ✅ real addresses, except `localhost` on the machine itself | — |
+| Update from v1.11.1 with users and settings, files replaced by hand | ✅ | — | — |
+| The same where the admin had never changed PIN 1234: a one-time code is made | ✅ | — | — |
+| **The update button**, from v1.11.1 to a release candidate, signatures checked | ✅ | — | ✅ |
+| **«Go back»**, candidate 2 → candidate 1 | ✅ | — | — |
+| `git pull` from v1.11.1 with locally changed settings files | ✅ | — | — |
+| A copied or moved install folder: updates refused, nothing written to the old folder | ✅ | — | — |
+| A Home Assistant address set in the GUI works without a restart | ✅ | — | — |
+| Mechanic's sudo switch and exact commands; tool permissions not overwritten; answers in the language of the message | ✅ | — | — |
+
+— = not run on that machine. ¹ The mini PC ran an earlier build of the same night; the install code did not change after it.
+² The bundled search engine logs two lines about Tor at every start. ³ Not tried in Docker with a real unrecognised voice.
+
+**How the images were made:** for the installs above they were built from the release code on our own machine and copied over. On the
+Linux PC, v1.11.1 was also downloaded from GitHub and started as a comparison (52 seconds for the images). The two update
+candidates were the real, signed images from GitHub.
+
+**The update button, in detail:**
+- The first press failed, and so did its rollback: the test install ran under its own Docker project name beside another KTSB, and
+  the updater always uses the standard name. The settings and users were intact. With one install under the standard name it worked.
+- The page looked frozen while it took a save point (about 35 seconds), and an old error stayed after a reload. That was fixed in
+  the second candidate, and checked in a real browser against a simulated KTSB, the old page beside the new one.
+- On the Linux mini PC, v1.11.1 was installed from GitHub and updated with the button to the second candidate in 122 seconds, with
+  the same settings, users and logins. But root then owned the install files, so `setup.sh` stopped with «Permission denied».
+  That is fixed in the third candidate; the fix was proven with real root rights in a container.
+- The second candidate took about 2 minutes 20 seconds from the press, with a real download of all images. «Go back» took 37
+  seconds. Settings, users and logins were the same after each step, with no errors in the logs.
+
+**In the house first:** the one access check («one way in») ran on the house's own code before the release — lights, volume and
+speech by voice, and a whole night of background jobs: no wrong refusals. It ran there for one night, not for weeks.
+
+**Automated tests:** 5,234 passed, 11 skipped, none failed, on the code of the third candidate. The release has the same code; only texts and
+pictures were added.
+
+**Only automated tests, not seen live:** `setup.sh` on macOS, the changed onboarding text about another LLM machine, the developer
+compose file, the reload message, the honest «restarted», the chat opening at the newest message, the origin of a timer that asks
+the AI, and web text inside a night job.
+
+**Not tested:**
+- going from v1.12.0 all the way back to v1.11.1
+- a GPU inside Docker, on any machine
+- again for this version: the built-in Ollama and the model download, speech, web search, backup/restore and the setup wizard (last
+  tested in Docker with v1.11.0)
+- the VPN, Linux behind its own HTTPS address with a visitor from outside, and a notification all the way to a phone
+- macOS; Apple Silicon and ARM (not supported); weeks of running in Docker
+
+**Known:**
+- With two KTSB installs on one machine, updating one can replace the other's containers.
+- The VPN button on the Users page cannot make a client in Docker (the image has no WireGuard tools); use wg-easy's own page.
+- On Linux, a browser on the KTSB machine itself (`localhost`) counts as *not at home* on a new install until you choose otherwise.
+- A machine with very many Docker networks can give KTSB an address range that hides your home network.
 
 ## v1.11.1 — November 2026
 

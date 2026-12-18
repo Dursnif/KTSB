@@ -24,16 +24,16 @@ Usage:
 import logging
 import shutil
 from datetime import datetime
-from pathlib import Path
 
 import yaml
 
 from kaare_core.crypto import encrypt_dict, encrypt_text
+from kaare_core.paths import ktsb_root
 from kaare_core.users.profile_manager import get_household_visible
 
 logger = logging.getLogger(__name__)
 
-USERS_DIR = Path("/kaare/state/users")
+USERS_DIR = ktsb_root() / "state/users"
 
 # Fields that live in household_visible (public), everything else goes private
 _HOUSEHOLD_FIELDS = {"household_visible"}

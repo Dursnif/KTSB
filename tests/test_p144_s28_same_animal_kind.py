@@ -13,6 +13,9 @@ import pytest
 
 from kaare_core.frigate_user import checks, conclude, frames, settings, store
 
+# The household this test describes has Frigate's heavy modules (m4–m6) on; the shipped template has them off.
+pytestmark = pytest.mark.frigate_household
+
 T0 = 1_793_300_000.0
 
 

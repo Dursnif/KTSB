@@ -26,10 +26,11 @@ Usage (that environment's python):
 import argparse
 import re
 import sys
+from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-sys.path.insert(0, "/kaare/scripts")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from urllib.parse import urlparse
 
 from e2e_gui_test import do_login, err, head, ok, walk_onboarding, warn

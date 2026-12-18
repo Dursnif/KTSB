@@ -4,16 +4,16 @@ import asyncio
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 import yaml
 
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.i18n import t
 
-_SERVICES_PATH = Path("/kaare/configs/services.yaml")
-_PLEX_ENV_PATH = Path("/kaare/configs/plex.env")  # written by the GUI (Integrations → Plex)
+_SERVICES_PATH = ktsb_root() / "configs/services.yaml"
+_PLEX_ENV_PATH = ktsb_root() / "configs/plex.env"  # written by the GUI (Integrations → Plex)
 
 # Active playback lives at /status/sessions — /sessions is an (empty) plugins container (N31).
 SESSIONS_PATH = "/status/sessions"

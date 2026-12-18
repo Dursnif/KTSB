@@ -1,5 +1,4 @@
 import logging
-from pathlib import Path
 
 import yaml
 
@@ -8,15 +7,16 @@ from adapters.display.chromecast import ChromecastDisplayProvider
 from adapters.display.dlna import DlnaDisplayProvider
 from adapters.display.ha import HaDisplayProvider
 from adapters.display.tvoverlay import TvOverlayDisplayProvider
+from kaare_core.paths import ktsb_root
 from kaare_core.voice import channels
 
 log = logging.getLogger(__name__)
 
-_SERVICES_PATH = Path("/kaare/configs/services.yaml")
+_SERVICES_PATH = ktsb_root() / "configs/services.yaml"
 # Channels that replace what plays on the screen. After one reports «busy» (another app plays — P-D1) only a channel
 # that draws on top (TvOverlay) may still try.
 _REPLACING = {"cast", "dlna", "ha"}
-_HA_TOKEN_PATH = Path("/kaare/configs/ha_token.env")
+_HA_TOKEN_PATH = ktsb_root() / "configs/ha_token.env"
 
 
 def _load_ha() -> tuple[str, str]:

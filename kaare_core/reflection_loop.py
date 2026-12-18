@@ -1,14 +1,17 @@
 import asyncio
 import logging
 import re
+import secrets
 import time
 from datetime import datetime
 from pathlib import Path
 
 import kaare_core.app_state as app_state
 from adapters.llm_adapter import ask_llm_with_tools
+from kaare_core import access
 from kaare_core.config import get_local_tz as _get_local_tz
 from kaare_core.model_enforcement import CALL_ERROR, CALL_RAN, ModelEnforcer
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import rotation
 from kaare_core.tools.definitions import get_tools
 from kaare_core.tools.executor import execute_tool
@@ -16,10 +19,10 @@ from kaare_core.tools.i18n import get_lang, t
 
 _log = logging.getLogger("kaare_api")
 
-_JANG_LAST_READ_PATH = Path("/kaare/state/jang_last_read.txt")
+_JANG_LAST_READ_PATH = ktsb_root() / "state/jang_last_read.txt"
 _JANG_TS_RE = re.compile(r"^\[Jang (\d{4}-\d{2}-\d{2} \d{2}:\d{2})\]")
-_MEETING_LOCK = Path("/kaare/state/meeting_active.lock")
-_INNER_THOUGHTS_PATH = Path("/kaare/state/inner_thoughts.txt")
+_MEETING_LOCK = ktsb_root() / "state/meeting_active.lock"
+_INNER_THOUGHTS_PATH = ktsb_root() / "state/inner_thoughts.txt"
 
 _JANG_TOOLS: dict[str, list] = {}  # cached per pipe language (nb/en/de)
 
@@ -117,6 +120,14 @@ def _read_inner_tail(path: Path) -> str:
 
 
 async def _run_jang_reflection() -> None:
+    """One cycle of Jang's reflection in its own access scope (s06 R11: no origin carries into the next cycle)."""
+    with access.scope():
+        await _jang_cycle()
+
+
+async def _jang_cycle() -> None:
+    # a unique RID per cycle: the raised origin is kept per RID (two cycles in one millisecond must not share it)
+    access.system(access.KARE, rid=f"rid-jang-{int(time.time() * 1000)}-{secrets.token_hex(3)}", source="reflection")
     thoughts_path = _INNER_THOUGHTS_PATH
     if not thoughts_path.exists() or not thoughts_path.stat().st_size:
         return

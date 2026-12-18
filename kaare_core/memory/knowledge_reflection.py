@@ -25,17 +25,17 @@ import logging
 import re
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from adapters import llm_adapter
 from adapters.llm_adapter import _build_system, call_llm_chat
 from kaare_core.config import get_settings
 from kaare_core.memory import knowledge_dedup
 from kaare_core.memory import knowledge_store as ks
+from kaare_core.paths import ktsb_root
 
 logger = logging.getLogger(__name__)
 
-_LAST_RUN_PATH = Path("/kaare/state/knowledge_reflection_last_run.json")
+_LAST_RUN_PATH = ktsb_root() / "state/knowledge_reflection_last_run.json"
 _INTERVAL_DAYS = 7
 _DOMAINS = ("world", "personality", "notes")
 

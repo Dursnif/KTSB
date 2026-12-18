@@ -15,10 +15,11 @@ from pathlib import Path
 
 from kaare_core import session_keys
 from kaare_core.crypto import decrypt_text, encrypt_text
+from kaare_core.paths import ktsb_root
 
 log = logging.getLogger(__name__)
 
-USERS_DIR = Path("/kaare/state/users")
+USERS_DIR = ktsb_root() / "state/users"
 ENC_NAME = "user_knowledge.enc"
 PLAIN_NAME = "user_knowledge.md"
 BACKUP_SUFFIX = ".plain.bak"

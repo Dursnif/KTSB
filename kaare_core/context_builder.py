@@ -24,7 +24,6 @@ import logging
 import subprocess
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from pathlib import Path
 
 import yaml
 
@@ -35,16 +34,17 @@ from kaare_core import (
 )
 from kaare_core.config import now_local
 from kaare_core.frigate_user import recent as frigate_recent
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import rawlog
 from kaare_core.tools.household_state import is_away
 
 logger = logging.getLogger("context_builder")
 
-_NODES_PATH = Path("/kaare/configs/nodes.yaml")
-_SERVICES_PATH = Path("/kaare/configs/services.yaml")
-_HA_CONTEXT_PATH = Path("/kaare/state/ha_context.json")
-_ZIGBEE_CONTEXT_PATH = Path("/kaare/state/zigbee_context.json")
-_PLEX_CACHE_PATH = Path("/kaare/state/plex_cache.json")
+_NODES_PATH = ktsb_root() / "configs/nodes.yaml"
+_SERVICES_PATH = ktsb_root() / "configs/services.yaml"
+_HA_CONTEXT_PATH = ktsb_root() / "state/ha_context.json"
+_ZIGBEE_CONTEXT_PATH = ktsb_root() / "state/zigbee_context.json"
+_PLEX_CACHE_PATH = ktsb_root() / "state/plex_cache.json"
 _FRIGATE_TAIL_BYTES = 32_000  # ~200 lines — enough for 30 min of Frigate activity
 
 # Per-request context vars — set by router_generate, read by _build_system

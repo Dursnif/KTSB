@@ -28,6 +28,9 @@ from kaare_core.tools.i18n import t as _t_i18n
 from kaare_core.users import frigate_consent
 from kaare_core.users import store as ustore
 
+# The household this test describes has Frigate's heavy modules (m4–m6) on; the shipped template has them off.
+pytestmark = pytest.mark.frigate_household
+
 UTC = ZoneInfo("UTC")
 T0 = 1_793_143_388.0
 CAMS = {"east": {"display_name": "utekamera nedside øst", "role": "driveway"},

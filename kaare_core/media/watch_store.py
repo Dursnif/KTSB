@@ -27,9 +27,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 
-DB_PATH = Path("/kaare/state/media/watch.db")
+DB_PATH = ktsb_root() / "state/media/watch.db"
 
 FINISHED_FRACTION = 0.90  # Plex's own watched threshold, used when an item has no credits marker
 CREDITS_TOLERANCE_MS = 2_000  # «skip credits» pressed right as the marker starts still counts

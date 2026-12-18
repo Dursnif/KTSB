@@ -114,10 +114,38 @@ export async function pollLoop(load: () => Promise<unknown>, pause: () => Promis
   }
 }
 
+// DT04-S05x: the version to offer, or null. Never the one that is running (a check from before an update can still say
+// «available»), never when the check says nothing is available.
+export type OfferCheck = { ok: boolean; available?: boolean; latest?: { version: string } | null } | null;
+export function offerVersion(check: OfferCheck, running: string): string | null {
+  if (!check?.ok || !check.available || !check.latest?.version) return null;
+  if (running && check.latest.version.trim() === running.trim()) return null;
+  return check.latest.version;
+}
+
+// S05x (r4): «Reload the page» only when the page in the browser is another version than the server runs —
+// older after an update, newer after a rollback. Unknown on either side (a source build, an old updater) → no.
+const VERSION_RE = /^v\d+\.\d+\.\d+(-rc\.?\d+)?$/;
+export function needsReload(pageVersion: string, running: string): boolean {
+  const a = (pageVersion || "").trim();
+  const b = (running || "").trim();
+  return VERSION_RE.test(a) && VERSION_RE.test(b) && a !== b;
+}
+
 // probe: "opaque" = the server answered but the browser hid it (CORS); "error" = no answer at all; null = not known.
 export function waitVerdict(lostSince: number, now: number, probe: "opaque" | "error" | null): "waiting" | "blocked" | "down" | "unknown" {
   if (now - lostSince < LOST_LIMIT_MS) return "waiting";
   if (probe === "opaque") return "blocked";
   if (probe === "error") return "down";
   return "unknown";
+}
+
+// DT05 (seen live): from the press until the updater has written its first step, the stored state is the PREVIOUS
+// attempt. What the admin pressed is shown instead — unless the server already reports progress of its own.
+export type Pressed = { phase: "save_point" | "rollback"; version: string } | null;
+type StepState = { phase: string; steps?: { ts: string; phase: string; message: string }[] };
+export function shownState<T extends StepState>(state: T | undefined, serverActive: boolean, pressed: Pressed): T | StepState | undefined {
+  if (!pressed || serverActive) return state;
+  const fresh = { phase: pressed.phase, target: pressed.version, steps: [{ ts: "", phase: pressed.phase, message: "" }] };
+  return fresh;
 }

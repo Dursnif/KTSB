@@ -25,9 +25,10 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from adapters.llm_adapter import call_llm_chat as _llm_chat
 from kaare_core import receipts
@@ -55,11 +56,11 @@ from kaare_core.tools.i18n import t as _t_i18n
 # Konfigurasjon
 # ──────────────────────────────────────────────────────────────────────────────
 
-DB_PATH = Path("/kaare/state/memory/interactions.db")
-ALIAS_OUT = Path("/kaare/state/memory/alias_suggestions.yaml")
-LOG_PATH = Path("/kaare/logs/kaare_nightjob.log")
-JING_THOUGHTS_PATH = Path("/kaare/state/jing_thoughts.txt")
-JING_STATE_PATH = Path("/kaare/state/jing_last_processed.json")
+DB_PATH = ktsb_root() / "state/memory/interactions.db"
+ALIAS_OUT = ktsb_root() / "state/memory/alias_suggestions.yaml"
+LOG_PATH = ktsb_root() / "logs/kaare_nightjob.log"
+JING_THOUGHTS_PATH = ktsb_root() / "state/jing_thoughts.txt"
+JING_STATE_PATH = ktsb_root() / "state/jing_last_processed.json"
 BATCH_SIZE = 20  # interaksjoner per episode (per-user)
 # Ids that are not persons (P146): «global» has its own loop (Jing + unauthenticated voice), «kare» none yet,
 # «frigate» gets its own loop in P144. Never compressed into a person's episodes, never a person's rows under them.
@@ -71,6 +72,7 @@ GLOBAL_BATCH_SIZE = 30  # jing entries per global episode (shorter entries)
 # a cursor/marker only moves with a saved episode. 60 × ~15 s ≈ 15 min, well inside the night sequence's 60 min.
 MAX_BATCHES_PER_NIGHT = 60
 
+LOG_PATH.parent.mkdir(parents=True, exist_ok=True)  # a new install has no logs/ yet
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",

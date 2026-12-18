@@ -302,6 +302,35 @@ if (Test-Path $EnvFile) {
     }
 }
 
+# >>> first-login-code
+# P120-u01 E7: a fresh install's first login uses a one-time code instead of a public PIN. Made here so you see it now;
+# KTSB reads the same file at its first start (and makes one itself if setup never ran). Removed at the first PIN change.
+$usersDir = Join-Path $ScriptDir "state\users"
+$codeFile = Join-Path $usersDir "first_login_code"
+$simpleCodes = @("000000","111111","222222","333333","444444","555555","666666","777777","888888","999999",
+                 "012345","123456","234567","345678","456789","987654","876543","765432","654321","543210")
+if (-not (Test-Path (Join-Path $usersDir "users.db")) -and -not (Test-Path $codeFile)) {
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    do {
+        $bytes = New-Object byte[] 4
+        $rng.GetBytes($bytes)
+        $code = "{0:D6}" -f ([System.BitConverter]::ToUInt32($bytes, 0) % 1000000)
+    } while ($simpleCodes -contains $code)
+    New-Item -ItemType Directory -Force -Path $usersDir | Out-Null
+    # LF and no BOM, the same bytes KTSB writes (it reads the first line only)
+    [System.IO.File]::WriteAllText($codeFile, "$code`n", (New-Object System.Text.UTF8Encoding $false))
+}
+if ((Test-Path $codeFile) -and -not (Test-Path (Join-Path $usersDir "users.db"))) {
+    $code = (Get-Content -Path $codeFile -TotalCount 1).Trim()
+    Write-Host ""
+    Write-Host "  +----------------------------------------------------------------+" -ForegroundColor Green
+    Write-Host "  |  First login: user admin, one-time code $code                 |" -ForegroundColor Green
+    Write-Host "  |  You choose your own PIN right after.                          |" -ForegroundColor Green
+    Write-Host "  |  (The code is also in state\users\first_login_code.)           |" -ForegroundColor Green
+    Write-Host "  +----------------------------------------------------------------+" -ForegroundColor Green
+}
+# <<< first-login-code
+
 Write-Host ""
 Write-Host "=== Next steps ===" -ForegroundColor Cyan
 Write-Host ""

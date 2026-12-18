@@ -1,13 +1,13 @@
 import logging
-from pathlib import Path
 
 import yaml
 
 from adapters.display.registry import DisplayProviderRegistry
+from kaare_core.paths import ktsb_root
 
 log = logging.getLogger(__name__)
 
-_NODES_PATH = Path("/kaare/configs/nodes.yaml")
+_NODES_PATH = ktsb_root() / "configs/nodes.yaml"
 _registry = None
 
 

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from kaare_core import log_buffer
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import rotation
 
 _TR: dict[str, dict[str, str]] = {
@@ -65,11 +66,11 @@ def _tr(key: str, lang: str, **kwargs: object) -> str:
     return s.format(**kwargs) if kwargs else s
 
 
-_LOG_DIR = Path("/kaare/logs")
+_LOG_DIR = ktsb_root() / "logs"
 _ROUTE_LOG = _LOG_DIR / "route_decisions.log"
 _LLM_LOG = _LOG_DIR / "llm_calls.log"
 _TOOL_LOG = _LOG_DIR / "tool_calls.log"
-_THINK_CACHE = Path("/kaare/state/think_cache.jsonl")
+_THINK_CACHE = ktsb_root() / "state/think_cache.jsonl"
 _ENFORCE_LOG = _LOG_DIR / "enforcement.log"  # ModelEnforcer hits, one line per forced retry (P118)
 
 _MAX_SCAN_LINES = 10_000

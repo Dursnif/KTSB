@@ -1,10 +1,10 @@
 import json
 import re
-from pathlib import Path
 
 import yaml
 from fastapi import APIRouter, Depends
 
+from kaare_core.paths import ktsb_root
 from kaare_core.users.auth import require_admin as _require_admin
 
 router = APIRouter()
@@ -16,7 +16,7 @@ router = APIRouter()
 
 @router.get("/api/argus_status")
 def api_argus_status(limit: int = 20, _u=Depends(_require_admin)):
-    p = Path("/kaare/logs/argus_delta.log")
+    p = ktsb_root() / "logs/argus_delta.log"
     events = []
     if p.exists():
         for line in reversed(p.read_text(encoding="utf-8").splitlines()):
@@ -33,7 +33,7 @@ def api_argus_status(limit: int = 20, _u=Depends(_require_admin)):
 
 @router.get("/api/argus_brief")
 def api_argus_brief(limit: int = 1, _u=Depends(_require_admin)):
-    p = Path("/kaare/logs/argus_delta.log")
+    p = ktsb_root() / "logs/argus_delta.log"
     events = []
     if p.exists():
         for line in reversed(p.read_text(encoding="utf-8").splitlines()):
@@ -78,8 +78,8 @@ def api_argus_brief(limit: int = 1, _u=Depends(_require_admin)):
 
 @router.get("/api/argus_advice")
 def api_argus_advice(limit: int = 1, _u=Depends(_require_admin)):
-    rules_path = Path("/kaare/kaare_advice_rules.yaml")
-    log_path = Path("/kaare/logs/argus_delta.log")
+    rules_path = ktsb_root() / "kaare_advice_rules.yaml"
+    log_path = ktsb_root() / "logs/argus_delta.log"
 
     rules = []
     if rules_path.exists():
@@ -132,7 +132,7 @@ def api_argus_advice(limit: int = 1, _u=Depends(_require_admin)):
 
 @router.get("/api/argus_types")
 def api_argus_types(_u=Depends(_require_admin)):
-    log_path = Path("/kaare/logs/argus_delta.log")
+    log_path = ktsb_root() / "logs/argus_delta.log"
 
     payload = None
     if log_path.exists():

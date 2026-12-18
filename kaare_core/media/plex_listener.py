@@ -19,7 +19,6 @@ import json
 import logging
 import time
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -29,12 +28,13 @@ from adapters.plex_adapter import SESSIONS_PATH, get_token
 from kaare_core import log_buffer
 from kaare_core.config import get_service
 from kaare_core.media import watch_store
+from kaare_core.paths import ktsb_root
 from kaare_core.tools import executor_ha
 
 logger = logging.getLogger("plex_listener")
 
-CACHE_PATH = Path("/kaare/state/plex_cache.json")
-EVENTS_LOG = Path("/kaare/logs/plex_events.log")
+CACHE_PATH = ktsb_root() / "state/plex_cache.json"
+EVENTS_LOG = ktsb_root() / "logs/plex_events.log"
 
 _HTTP_TIMEOUT = 10.0
 _BACKOFF_START_S = 5.0

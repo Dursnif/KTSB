@@ -32,7 +32,6 @@ import secrets
 import threading
 import time
 from datetime import datetime
-from pathlib import Path
 
 from kaare_core import weights
 from kaare_core.config import get_local_tz
@@ -40,6 +39,7 @@ from kaare_core.domain import frigate_store as domain_store
 from kaare_core.frigate_user import query, questions, sealing, settings
 from kaare_core.image_store import save_image
 from kaare_core.memory import theme_questions
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.i18n import t
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ MIN_GAP_S = 3600.0
 MAX_TEXT_CHARS = 200  # a longer user message is not «light»
 PER_DAY = {"very_likely": 3, "likely": 2, "uncertain": 1, "unlikely": 0}  # model constants (Forklaringer says so)
 MAX_OPEN_CARDS = 10  # per user; oldest dropped beyond it (N39 R2: the file stays a few KB)
-CARDS_PATH = Path("/kaare/state/memory/question_cards.json")
+CARDS_PATH = ktsb_root() / "state/memory/question_cards.json"
 QID_RE = re.compile(r"\bq-[0-9a-f]{6}\b")
 
 _lock = threading.RLock()
@@ -94,7 +94,8 @@ def _open_now(user: str, card: dict, now: float) -> bool:
         return False  # out of the question window: no longer a question
     if card.get("kind") == "correct":  # N39 b: open while the person still has an answer there to correct
         return questions.current_answer(user, str(card.get("target"))) is not None
-    return not questions._closed(str(card.get("target")), user)
+    target = str(card.get("target"))
+    return not questions._closed(target, user) and not questions.crowded_id(target)  # N54: never two people
 
 
 def open_cards(user: str, now: float | None = None) -> list[dict]:

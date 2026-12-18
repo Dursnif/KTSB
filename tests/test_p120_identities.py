@@ -5,7 +5,7 @@ Every test runs against a temporary users.db / settings file — never the live 
 import pytest
 
 from adapters import llm_adapter
-from kaare_core import config
+from kaare_core import config, config_migrations
 from kaare_core.routers.router_generate import offered_tool_actions, refuse_unoffered_call
 from kaare_core.users import auth, contributors, store
 
@@ -92,7 +92,25 @@ def _names(role):
     return {t["function"]["name"] for t in config.get_tools_for_role(role)}
 
 
-def test_role_tool_sets_and_knowledge_tools():
+@pytest.fixture
+def migrated_permissions(tmp_path, monkeypatch):
+    """The tool permissions a user really gets (DT05): the install's configs/ as it stands — in a clone of the release
+    repo that is the tracked v1.11.1 file — brought up to the shipped templates by the migration, in tmp_path, then
+    loaded. Before, the test read whatever configs/ held, so it was red in a clean clone of its own repo."""
+    cfg = tmp_path / "configs"
+    cfg.mkdir()
+    own = config.CONFIG_DIR / "tool_permissions.yaml"
+    if own.is_file():
+        (cfg / "tool_permissions.yaml").write_bytes(own.read_bytes())
+    config_migrations.run(cfg, config.CONFIG_DIR.parent / "configs_default")
+    monkeypatch.setattr(config, "CONFIG_DIR", cfg)
+    config._load_tool_permissions()
+    yield
+    monkeypatch.undo()
+    config._load_tool_permissions()
+
+
+def test_role_tool_sets_and_knowledge_tools(migrated_permissions):
     household, stranger, unknown = _names("household"), _names("stranger"), _names("no_such_role")
     assert {"ha_control", "timer"} <= household
     assert (

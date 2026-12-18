@@ -13,8 +13,9 @@ Idempotent: rows already prefixed with ENC: are skipped.
 """
 
 import sys
+from pathlib import Path
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from kaare_core.memory.long_term import migrate_user_ltm
 from kaare_core.session_keys import active_sessions

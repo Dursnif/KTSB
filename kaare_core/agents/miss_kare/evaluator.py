@@ -20,6 +20,7 @@ from kaare_core.crypto import read_user_text_file
 from kaare_core.llm_fallback import is_fallback_active
 from kaare_core.memory.long_term import get_ltm
 from kaare_core.model_lock import LockTimeout, lock_agent_pool, pool_order, role_url
+from kaare_core.paths import ktsb_root
 from kaare_core.think_strip import strip_think_block
 from kaare_core.tools.executor_library import _ask_library_wiki
 from kaare_core.tools.i18n import get_lang, t
@@ -61,7 +62,7 @@ def _lookup_query(reply: str) -> str | None:
 def _load_portrait(user_id: str) -> str:
     if not user_id or user_id == "global":
         return ""
-    path = Path(f"/kaare/state/users/{user_id}/miss_kare_portrait.md")
+    path = Path(f"{ktsb_root()}/state/users/{user_id}/miss_kare_portrait.md")
     # allow_system_key=True (P87): Miss Kåre is explicitly named in the plan's Background
     # as an entity that should always have access to a user's own data "under the hood" —
     # her sideview evaluation runs on every response regardless of PIN-session state.

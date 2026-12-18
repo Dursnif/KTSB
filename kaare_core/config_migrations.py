@@ -351,6 +351,19 @@ def cors_default_in_code(data: dict, defaults: dict) -> list[str]:
     return []
 
 
+def unseen_sources_existing_home(data: dict, defaults: dict) -> list[str]:
+    """settings.yaml (P120-u01 E6): connections whose source KTSB cannot see (Docker Desktop) count as «not home» on a new
+    install. An install that already exists treated them as home; it keeps that, so nobody who works today is locked
+    out — the GUI then asks the admin once. Runs only where the key is missing (an existing install)."""
+    net = data.get("network")
+    if net is None:
+        data["network"] = net = {}
+    if not isinstance(net, dict) or "unseen_sources" in net:
+        return []
+    net["unseen_sources"] = "home"
+    return ["network.unseen_sources: home (as before the upgrade; the GUI offers «not home»)"]
+
+
 def camera_see_and_analyse(data: dict, defaults: dict) -> list[str]:
     """tool_permissions.yaml (N41): the camera is split into SEE (`camera`) and a NEW analysis (`camera_analyse` flag).
     A role that already had `camera` keeps analysing (nothing is taken away by the upgrade); child and teen get `camera`
@@ -391,6 +404,7 @@ STEPS: list[Step] = [
     Step(12, "cors_same_host", "settings.yaml", cors_same_host),
     Step(13, "camera_see_and_analyse", "tool_permissions.yaml", camera_see_and_analyse),
     Step(14, "cors_default_in_code", "settings.yaml", cors_default_in_code),
+    Step(15, "unseen_sources_existing_home", "settings.yaml", unseen_sources_existing_home),
 ]
 LATEST = STEPS[-1].number
 

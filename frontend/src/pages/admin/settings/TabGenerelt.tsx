@@ -50,6 +50,10 @@ export default function TabGenerelt() {
   const [netProxies, setNetProxies] = useState("");
   const [netDocs, setNetDocs] = useState(false);
   const [netError, setNetError] = useState("");
+  // P120-u01 E6: shown only where KTSB has met a connection whose source it cannot see
+  const [unseenSeen, setUnseenSeen] = useState(false);
+  const [unseenAs, setUnseenAs] = useState<"home" | "not_home">("not_home");
+  const ssUnseen = useSaveState();
 
   useEffect(() => {
     axios.get(`${BASE}/api/settings`, { headers: { Authorization: `Bearer ${token()}` } })
@@ -64,8 +68,21 @@ export default function TabGenerelt() {
       setNetVpn(n.vpn_subnet);
       setNetProxies(n.trusted_proxies.join(", "));
       setNetDocs(n.api_docs);
+      setUnseenSeen(n.unseen_seen);
+      setUnseenAs(n.unseen_sources);
     }).catch(() => {});
   }, []);
+
+  const saveUnseen = async () => {
+    ssUnseen.saving();
+    try {
+      const n = await apiPutNetwork({ unseen_sources: unseenAs });
+      setUnseenAs(n.unseen_sources);
+      ssUnseen.saved();
+    } catch {
+      ssUnseen.error();
+    }
+  };
 
   const splitList = (v: string) => v.split(/[\s,]+/).map(x => x.trim()).filter(Boolean);
 
@@ -194,6 +211,35 @@ export default function TabGenerelt() {
           </div>
         </CardContent>
       </Card>
+
+      {unseenSeen && (
+        <Card>
+          <CardHeader>
+            <CardTitle>{t("settings.generelt.network_unseen.title")}</CardTitle>
+            <CardDescription>{t("settings.generelt.network_unseen.description")}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="divide-y divide-border">
+              <FieldRow label={t("settings.generelt.network_unseen.label")} hint={t("settings.generelt.network_unseen.hint")}>
+                <Select value={unseenAs} onValueChange={(v: string | null) => setUnseenAs(v === "home" ? "home" : "not_home")}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="not_home">{t("settings.generelt.network_unseen.not_home")}</SelectItem>
+                    <SelectItem value="home">{t("settings.generelt.network_unseen.home")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </FieldRow>
+            </div>
+            <div className="flex items-center gap-3 mt-4">
+              <Button onClick={saveUnseen} disabled={ssUnseen.state === "saving"}>
+                {ssUnseen.state === "saving" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {t("common.save")}
+              </Button>
+              <SaveFeedback state={ssUnseen.state} />
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <ExpertOnly>
         <Card>

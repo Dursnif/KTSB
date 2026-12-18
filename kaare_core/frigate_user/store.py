@@ -36,6 +36,7 @@ from pathlib import Path
 from kaare_core import receipts
 from kaare_core.config import get_local_tz
 from kaare_core.frigate_user import faces, sealing, settings
+from kaare_core.paths import ktsb_root
 from kaare_core.retention import engine
 from kaare_core.storage import rawlog, sqlite_files
 from kaare_core.users import frigate_consent
@@ -43,7 +44,7 @@ from kaare_core.users import store as user_store
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path("/kaare/state/frigate/frigate.db")
+DB_PATH = ktsb_root() / "state/frigate/frigate.db"
 # Argus reads the Frigate subsystem's JSONL log (kaare_argus.LOG_SOURCES); a store that cannot write says so there once
 # per failure streak (P144-s14). normalcy.py reads only `detection_end` lines from it, so these lines never count.
 

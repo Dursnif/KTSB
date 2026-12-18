@@ -16,8 +16,9 @@ from qdrant_client.models import Distance, PointStruct, VectorParams
 import kaare_reflection
 from kaare_core.memory import long_term, semantic_memory, semantic_reindex
 from kaare_core.memory import semantic_memory_file as smf
+from kaare_core.paths import ktsb_root
 
-LIVE_DB = "/kaare/state/memory/interactions.db"
+LIVE_DB = str(ktsb_root() / "state/memory/interactions.db")
 VEC = [1.0, 0.0, 0.0, 0.0]
 
 

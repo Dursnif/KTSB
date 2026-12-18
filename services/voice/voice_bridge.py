@@ -38,16 +38,16 @@ from fastapi import (
     UploadFile,
     WebSocket,
 )
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 from scipy.signal import resample_poly
 from tts_lexicon import parse_substitutions
 
-from kaare_core import log_buffer, rooms
+from kaare_core import access, cors, log_buffer, rooms
 from kaare_core.audit import audit_log
 from kaare_core.background import spawn
 from kaare_core.config import ensure_config_file
+from kaare_core.paths import ktsb_root
 from kaare_core.service_auth import is_service_request, service_headers
 from kaare_core.tools.i18n import get_lang, get_speech_lang, t
 from kaare_core.voice import (
@@ -56,6 +56,7 @@ from kaare_core.voice import (
     channels,
     direct_node,
     lead_in,
+    output_access,
     screen_io,
     speak_target,
     tv_control,
@@ -86,8 +87,8 @@ from kaare_core.voice.wyoming_server import (
 BASE_DIR = Path(__file__).parent
 # configs/ like every other setting (P127) — before, services/voice/configs/ shipped the house's IP and
 # mic device and was baked into the image. A missing file is created from configs_default/.
-CONFIG_PATH = ensure_config_file(Path("/kaare/configs/voice_settings.yaml"))
-SERVICES_PATH = Path("/kaare/configs/services.yaml")
+CONFIG_PATH = ensure_config_file(ktsb_root() / "configs/voice_settings.yaml")
+SERVICES_PATH = ktsb_root() / "configs/services.yaml"
 
 with open(CONFIG_PATH) as f:
     cfg = yaml.safe_load(f)
@@ -98,18 +99,18 @@ with open(SERVICES_PATH) as f:
 _voice_svc = _svc.get("voice", {})
 _STT_ENABLED: bool = _voice_svc.get("stt", {}).get("enabled", True)
 
-_VOICE_PROVIDERS_PATH = Path("/kaare/configs/voice_providers.yaml")
+_VOICE_PROVIDERS_PATH = ktsb_root() / "configs/voice_providers.yaml"
 _providers_cfg: dict = {}
 if _VOICE_PROVIDERS_PATH.exists():
     with open(_VOICE_PROVIDERS_PATH) as f:
         _providers_cfg = yaml.safe_load(f) or {}
 
-MAIN_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+MAIN_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 with open(MAIN_SETTINGS_PATH) as f:
     _main_cfg = yaml.safe_load(f)
 
 _enrollment_cfg = _main_cfg.get("voice_enrollment", {})
-ENROLLMENT_DIR = Path(_enrollment_cfg.get("dir", "/kaare/state/users"))
+ENROLLMENT_DIR = Path(_enrollment_cfg.get("dir") or f"{ktsb_root()}/state/users")
 SPEAKER_THRESHOLD = float(_enrollment_cfg.get("identification_threshold", 0.75))
 
 # The main API's address comes from services.yaml (internal.kaare_api) — 127.0.0.1 at home,
@@ -219,7 +220,7 @@ def _voice_profile_on() -> bool:
 if _voice_profile_on():
     _ensure_household_voice()  # needs `log`; before the first TTS request
 
-_ROUTE_LOG = Path("/kaare/logs/route_decisions.log")
+_ROUTE_LOG = ktsb_root() / "logs/route_decisions.log"
 
 
 def _route_log_voice(rid: str, stage: str, **fields) -> None:
@@ -236,9 +237,9 @@ def _route_log_voice(rid: str, stage: str, **fields) -> None:
 
 
 _LEXICON_PATHS: dict[str, Path] = {
-    "nb": Path("/kaare/configs/tts_lexicon.yaml"),
-    "en": Path("/kaare/configs/tts_lexicon_en.yaml"),
-    "de": Path("/kaare/configs/tts_lexicon_de.yaml"),
+    "nb": ktsb_root() / "configs/tts_lexicon.yaml",
+    "en": ktsb_root() / "configs/tts_lexicon_en.yaml",
+    "de": ktsb_root() / "configs/tts_lexicon_de.yaml",
 }
 _tts_substitutions: dict[str, list[tuple[_re.Pattern, str]]] = {}
 
@@ -948,7 +949,12 @@ async def _run_pipeline(
     )
     _route_log_voice(rid, "stt_kaare_done", total_ms=int((time.time() - t0) * 1000))
 
-    # 5. TTS → WAV → playback where the node's audio_out says (P138; auto = bridge.playback_mode as before)
+    # 5. The reply out of a speaker passes the one decision (P120-u01 E4) — then TTS → WAV → playback where the node's
+    # audio_out says (P138; auto = bridge.playback_mode as before)
+    _ctx, out_ok = output_access.for_voice_turn(rid=rid, user_id=resolved_user)
+    if not out_ok:
+        _route_log_voice(rid, "stt_reply_refused", step=out_ok.step, user=resolved_user)
+        return
     wav_path = await loop.run_in_executor(None, generate_speech_wav, answer, get_speech_lang())
     targets = routing.audio_targets(
         node_id, _nodes, routing.INPUT_BUTTON, _playback_mode(), place_of=_place_of
@@ -987,17 +993,12 @@ async def trigger_pipeline(node_id: str, room: str = "", default_user: str = "")
 # ---------------------------------------------------------------------------
 app = FastAPI(title="Kåre Voice Bridge", version="1.0")
 
-# Allow browser requests from the frontend (port 5173) — LAN-only service
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Browser calls: the API's own rule — the same `cors_origins` setting (default «same-host»), never every website (N54 A3)
+cors.add_cors(app, cors.read_origins(MAIN_SETTINGS_PATH))
 
 # Load nodes from central config dir (admin GUI reads/writes this file)
 _nodes: dict = {}
-nodes_path = Path("/kaare/configs/nodes.yaml")
+nodes_path = ktsb_root() / "configs/nodes.yaml"
 if nodes_path.exists():
     with open(nodes_path) as f:
         _nodes = (yaml.safe_load(f) or {}).get("nodes") or {}
@@ -1006,7 +1007,7 @@ _nodes = direct_node.with_direct(_nodes)  # P138 4b: this machine is always a no
 # Home Assistant credentials (for ha_media_player nodes)
 _HA_URL: str = _svc.get("home_assistant", {}).get("url", "")
 _HA_TOKEN: str = ""
-_ha_token_path = Path("/kaare/configs/ha_token.env")
+_ha_token_path = ktsb_root() / "configs/ha_token.env"
 if _ha_token_path.exists():
     for _line in _ha_token_path.read_text().splitlines():
         if _line.startswith("HA_TOKEN="):
@@ -2035,6 +2036,16 @@ def _resolve_targets(target: str) -> tuple[list[str], str]:
 _SPEAK_TAILS: set = set()  # background finish tasks of confirmed /speak calls (a reference keeps them alive)
 
 
+async def _speak_as(ctx: access.ToolContext, *args, **kwargs) -> dict:
+    """`_speak_background` under the context it was decided with (P120-u01): the request's user and RID stay with the
+    speech, also when it runs after the reply as a background task."""
+    tok = access.enter(ctx)
+    try:
+        return await _speak_background(*args, **kwargs)
+    finally:
+        access.leave(tok)
+
+
 async def _speak_background(
     text: str,
     target: str,
@@ -2142,12 +2153,19 @@ async def speak_endpoint(
     request: SpeakRequest,
     background_tasks: BackgroundTasks,
     response: Response,
+    http: Request,
     _s: None = Depends(_require_service),
 ):
     """Trigger speech output. An unknown/disabled target → 404 with the known targets (never a silent local play).
     wait=true → 200 once playback has started or failed, with the outcome per target; else 202 at once."""
     if not request.text.strip():
         raise HTTPException(status_code=400, detail="text must not be empty")
+    # one way in (P120-u01 E4): the caller's context (X-KTSB-*, only behind the service key) and the one decision
+    ctx, d = output_access.for_request(http.headers, volume=request.volume, lang=request.lang)
+    if not d:
+        log.warning("Speak refused (rid=%s user=%s step=%s) — not played", ctx.rid, ctx.user_id, d.step)
+        response.status_code = 200
+        return {**output_access.refusal(d), "target": request.target}
     targets, reason = _resolve_targets(request.target)
     if not targets:
         log.warning("Speak target %r is %s — not played", request.target, reason)
@@ -2163,13 +2181,13 @@ async def speak_endpoint(
         request.text[:60],
     )
     if request.wait:
-        res = await _speak_background(
-            request.text, request.target, request.volume, request.lang, targets=targets, confirm=True
+        res = await _speak_as(
+            ctx, request.text, request.target, request.volume, request.lang, targets=targets, confirm=True
         )
         response.status_code = 200
         return {**res, "target": request.target, "targets": targets}
     background_tasks.add_task(
-        _speak_background, request.text, request.target, request.volume, request.lang, targets=targets
+        _speak_as, ctx, request.text, request.target, request.volume, request.lang, targets=targets
     )
     return {"status": "ok", "target": request.target}
 
@@ -2277,7 +2295,7 @@ async def audio_devices(rescan: bool = True, _s: None = Depends(_require_service
 async def reload_nodes_endpoint(_s: None = Depends(_require_service)):
     """Hot-reload nodes.yaml without restarting the bridge."""
     global _nodes
-    nodes_path = Path("/kaare/configs/nodes.yaml")
+    nodes_path = ktsb_root() / "configs/nodes.yaml"
     try:
         _nodes = direct_node.with_direct(
             (yaml.safe_load(nodes_path.read_text()) or {}).get("nodes") or {}
@@ -2457,6 +2475,15 @@ async def _wyoming_stt(audio_bytes: bytes, rate: int) -> str:
     return await loop.run_in_executor(None, transcribe, audio_f32)
 
 
+def _wyoming_identity(peer_host: str) -> tuple[str, str]:
+    """(user, confirmed_by) for a Wyoming satellite — one lookup for the question and its reply (P120, P120-u01)."""
+    node_id = _node_for_host(peer_host)
+    if node_id is None:
+        return "unknown_user", "unknown_node"
+    single = _single_default_user(node_id)
+    return (single, "default") if single else (_unidentified_identity(node_id), "node_trust")
+
+
 async def _wyoming_ask_kaare(text: str, peer_host: str) -> str:
     """Wyoming satellites send no identity: the node is found by its IP, then its single
     default user or its trust level decides who speaks (P120). An unknown satellite is
@@ -2472,12 +2499,12 @@ async def _wyoming_ask_kaare(text: str, peer_host: str) -> str:
         return await ask_kaare(
             text, resolved_user="unknown_user", confirmed_by="unknown_node", rid=rid
         )
-    single = _single_default_user(node_id)
+    user, confirmed_by = _wyoming_identity(peer_host)
     return await ask_kaare(
         text,
         room=_room_for_node(node_id),
-        resolved_user=single or _unidentified_identity(node_id),
-        confirmed_by="default" if single else "node_trust",
+        resolved_user=user,
+        confirmed_by=confirmed_by,
         rid=rid,
         node_id=node_id,
     )
@@ -2510,6 +2537,16 @@ async def _wyoming_route(answer: str, peer_host: str) -> WyomingReply:
     a speaker, the notice spoken on it — its own speaker is the emergency channel."""
     loop = asyncio.get_running_loop()
     node_id = _node_for_host(peer_host) or ""
+    # the reply out of a speaker passes the one decision (P120-u01 E4), for the same person the question was asked for
+    _ctx, out_ok = output_access.for_voice_turn(
+        rid=_wyoming_rids.get(peer_host, ""), user_id=_wyoming_identity(peer_host)[0]
+    )
+    if not out_ok:
+        rid = _wyoming_rids.pop(peer_host, "")
+        log.warning("Wyoming: reply for %s refused (step %s) — not played", node_id or peer_host, out_ok.step)
+        if rid:
+            _route_log_voice(rid, "stt_reply_refused", step=out_ok.step)
+        return WyomingReply()
     targets = routing.audio_targets(node_id, _nodes, routing.INPUT_WYOMING, place_of=_place_of)
     wav_path = await loop.run_in_executor(None, generate_speech_wav, answer, get_speech_lang())
     remote = [t for t in targets if t not in (routing.SELF, routing.LOCAL)]

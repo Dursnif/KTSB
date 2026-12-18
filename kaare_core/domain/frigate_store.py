@@ -13,11 +13,12 @@ from pathlib import Path
 import yaml
 
 from kaare_core.frigate_user import sealing
+from kaare_core.paths import ktsb_root
 
 log = logging.getLogger("frigate_store")
 
-CONFIG_PATH = Path("/kaare/configs/frigate_cameras.yaml")
-SNAPSHOT_DIR = Path("/kaare/state/frigate_snapshots")
+CONFIG_PATH = ktsb_root() / "configs/frigate_cameras.yaml"
+SNAPSHOT_DIR = ktsb_root() / "state/frigate_snapshots"
 
 SNAPSHOTS_MIN_MB = 100
 SNAPSHOTS_MAX_MB = 10_000
@@ -42,6 +43,22 @@ def camera_config() -> dict:
     if not _camera_cfg:
         load_camera_config()
     return _camera_cfg
+
+
+def snapshots_max_mb() -> int:
+    """`storage.snapshots_max_mb` (GUI, Cameras): how much of the event snapshots is kept; 0 = keep none. Default 500."""
+    try:
+        return int((camera_config().get("storage") or {}).get("snapshots_max_mb", 500))
+    except (TypeError, ValueError, AttributeError):
+        return 500
+
+
+def has_snapshot(event_id: str) -> bool:
+    """DT05-s02: a kept snapshot exists for the event (the file the GUI's question tiles show). Never raises."""
+    try:
+        return bool(event_id) and (SNAPSHOT_DIR / f"{event_id}.jpg").is_file()
+    except (OSError, ValueError):
+        return False
 
 
 def save_snapshot(event_id: str, img_b64: str) -> Path | None:

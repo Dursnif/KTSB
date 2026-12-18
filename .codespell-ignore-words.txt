@@ -144,3 +144,5 @@ signatur
 paret
 lief
 appen
+# Norwegian «te» (tea) — tests/test_observation_receipt_ids.py profile text (P137, L64)
+te

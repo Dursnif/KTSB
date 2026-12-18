@@ -49,7 +49,10 @@ from kaare_core.config import (
     THINK_RESPONSE_DEFAULT_CHARS,
     THINK_RESPONSE_MAX_CHARS,
     THINK_RESPONSE_MIN_CHARS,
+    TOOL_PERMISSION_MATRIX_KEYS,
     apply_agent_pool,
+    default_embedding_model_path,
+    embedding_model_path,
     get_local_tz,
     get_log_flush_seconds,
     get_memory_prompt_config,
@@ -62,7 +65,7 @@ from kaare_core.config import (
     now_local,
     reload_capability_services,
     reload_config,
-    save_tool_permissions,
+    update_tool_permissions,
 )
 from kaare_core.config import reload_config as reload_core_config
 from kaare_core.dev_slot.config import get_dev_slot_config_from
@@ -70,14 +73,17 @@ from kaare_core.frigate_user import inner_context
 from kaare_core.frigate_user import query as frigate_query
 from kaare_core.ha import action_truth
 from kaare_core.llm_model_check import check_ollama_role_models
+from kaare_core.llm_url import vllm_url
 from kaare_core.media import plex_listener
 from kaare_core.memory import relevance as _relevance
 from kaare_core.model_enforcement import MODES, detector_catalog, enforcement_stats, mode_key
+from kaare_core.paths import ktsb_root
 from kaare_core.retention import argus_size
 from kaare_core.service_auth import service_headers
 from kaare_core.storage import budget as storage_budget
 from kaare_core.tools.i18n import get_lang as _get_lang
 from kaare_core.tools.source_confidence import caution as source_caution
+from kaare_core.users import auth as _auth
 from kaare_core.users.auth import require_admin as _require_admin
 from kaare_core.users.auth import require_auth as _require_auth
 from kaare_core.users.store import list_users as _list_users
@@ -90,27 +96,27 @@ from kaare_night_runner import DEFAULT_START_TIME, load_start_time, parse_start_
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
-_LLM_PATH = Path("/kaare/configs/llm.yaml")
-_MODELS_PATH = Path("/kaare/configs/models.yaml")
-_SERVICES_PATH = Path("/kaare/configs/services.yaml")
-_MQTT_ENV_PATH = Path("/kaare/configs/mqtt.env")
-_HA_TOKEN_PATH = Path("/kaare/configs/ha_token.env")
-_KARE_HA_PATH = Path("/kaare/configs/kare_ha.env")
-_BRAVE_ENV_PATH = Path("/kaare/configs/kare_llm.env")
-_NVIDIA_ENV_PATH = Path("/kaare/configs/nvidia.env")
-_LLM_KEYS_PATH = Path("/kaare/configs/llm_keys.env")
-_ALIASES_PATH = Path("/kaare/configs/aliases.yaml")
-_NODES_PATH = Path("/kaare/configs/nodes.yaml")
-_VOICE_SETTINGS_PATH = Path("/kaare/configs/voice_settings.yaml")
-_PLEX_ENV_PATH = Path("/kaare/configs/plex.env")
-_TRUSTED_PATH = Path("/kaare/configs/trusted_sources.yaml")
-_WEATHER_ENV_PATH = Path("/kaare/configs/weather.env")
-_LEDER_PRESET_DIR = Path("/kaare/configs/meeting_leder")
-_PERSONALITY_CORE_CUSTOM_PATH = Path("/kaare/configs/personality_core_custom.md")
-_PERSONALITY_CORE_STANDARD_PATH = Path("/kaare/configs/personality_core.md")
-_MEETING_ROLE_PS_CUSTOM = Path("/kaare/configs/meeting_role_mechanic_custom.md")
-_PS_AGENT_DIR = Path("/kaare/kaare_core/agents/mechanic")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
+_LLM_PATH = ktsb_root() / "configs/llm.yaml"
+_MODELS_PATH = ktsb_root() / "configs/models.yaml"
+_SERVICES_PATH = ktsb_root() / "configs/services.yaml"
+_MQTT_ENV_PATH = ktsb_root() / "configs/mqtt.env"
+_HA_TOKEN_PATH = ktsb_root() / "configs/ha_token.env"
+_KARE_HA_PATH = ktsb_root() / "configs/kare_ha.env"
+_BRAVE_ENV_PATH = ktsb_root() / "configs/kare_llm.env"
+_NVIDIA_ENV_PATH = ktsb_root() / "configs/nvidia.env"
+_LLM_KEYS_PATH = ktsb_root() / "configs/llm_keys.env"
+_ALIASES_PATH = ktsb_root() / "configs/aliases.yaml"
+_NODES_PATH = ktsb_root() / "configs/nodes.yaml"
+_VOICE_SETTINGS_PATH = ktsb_root() / "configs/voice_settings.yaml"
+_PLEX_ENV_PATH = ktsb_root() / "configs/plex.env"
+_TRUSTED_PATH = ktsb_root() / "configs/trusted_sources.yaml"
+_WEATHER_ENV_PATH = ktsb_root() / "configs/weather.env"
+_LEDER_PRESET_DIR = ktsb_root() / "configs/meeting_leder"
+_PERSONALITY_CORE_CUSTOM_PATH = ktsb_root() / "configs/personality_core_custom.md"
+_PERSONALITY_CORE_STANDARD_PATH = ktsb_root() / "configs/personality_core.md"
+_MEETING_ROLE_PS_CUSTOM = ktsb_root() / "configs/meeting_role_mechanic_custom.md"
+_PS_AGENT_DIR = ktsb_root() / "kaare_core/agents/mechanic"
 
 _EDITABLE_LLM_ROLES = {
     "default",
@@ -181,9 +187,9 @@ _VALID_PERSONALITY_MODES = ["minimal", "letvekt", "standard", "full", "komplett"
 _VALID_PS_ROLES = {"undersøker", "kritiker", "analytiker", "egendefinert"}
 
 _PERSONALITY_CORE_BY_LANG = {
-    "nb": Path("/kaare/configs/personality_core.md"),
-    "en": Path("/kaare/configs/personality_core_en.md"),
-    "de": Path("/kaare/configs/personality_core_de.md"),
+    "nb": ktsb_root() / "configs/personality_core.md",
+    "en": ktsb_root() / "configs/personality_core_en.md",
+    "de": ktsb_root() / "configs/personality_core_de.md",
 }
 
 # In-memory warmup state per role (reset on restart, which is acceptable)
@@ -233,7 +239,7 @@ async def _wait_vllm_ready(container: str, base_url: str, timeout_s: int) -> tup
     """Poll until vLLM answers /v1/models. Fails fast if the container exits or crash-loops."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
-    url = base_url.rstrip("/") + "/v1/models"
+    url = vllm_url(base_url, "/v1/models")  # DT05 fix: a typed «/v1» never doubles
     initial = await loop.run_in_executor(None, _container_state, container)
     base_restarts = initial.get("RestartCount", 0)
     async with httpx.AsyncClient(timeout=5.0) as client:
@@ -700,16 +706,21 @@ async def api_put_location(payload: dict, _u=Depends(_require_admin)):
 _HOSTNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 
 
+def _network_view() -> dict:
+    """The network settings plus what the GUI needs for the unseen-source choice (P120-u01 E6)."""
+    return {**get_network_settings(), "unseen_seen": _auth.unseen_sources_seen(), "unseen_ack": _auth.unseen_ack()}
+
+
 @router.get("/api/settings/network")
 async def api_get_network(_u=Depends(_require_admin)):
-    return get_network_settings()
+    return _network_view()
 
 
 @router.put("/api/settings/network")
 async def api_put_network(payload: dict, _u=Depends(_require_admin)):
     """Network and access (Settings → General, Expert): local subnets, VPN subnet, trusted reverse
     proxies (only they may set X-Forwarded-For — rule 27), API docs switch. Live, no restart."""
-    allowed = {"local_subnets", "vpn_subnet", "trusted_proxies", "api_docs"}
+    allowed = {"local_subnets", "vpn_subnet", "trusted_proxies", "api_docs", "unseen_sources", "unseen_ack"}
     if not set(payload) <= allowed:
         raise HTTPException(400, "Unknown field in payload")
     clean: dict = {}
@@ -743,14 +754,21 @@ async def api_put_network(payload: dict, _u=Depends(_require_admin)):
         clean["trusted_proxies"] = proxies
     if "api_docs" in payload:
         clean["api_docs"] = bool(payload["api_docs"])
+    if "unseen_sources" in payload:
+        if payload["unseen_sources"] not in ("home", "not_home"):
+            raise HTTPException(400, "unseen_sources must be home or not_home")
+        clean["unseen_sources"] = payload["unseen_sources"]
+    if payload.get("unseen_ack") or "unseen_sources" in payload:  # a choice closes the card too
+        _auth.set_unseen_ack()
     try:
         data = config_store.load_for_update(_SETTINGS_PATH)
         data.setdefault("network", {}).update(clean)
         data["network"].pop("local_subnet", None)  # legacy single-subnet key
-        config_store.write_yaml(_SETTINGS_PATH, data, "gui:put_network")
+        if clean:
+            config_store.write_yaml(_SETTINGS_PATH, data, "gui:put_network")
     except Exception as e:
         raise HTTPException(500, f"Could not write settings.yaml: {e}") from e
-    return {"ok": True, **get_network_settings()}
+    return {"ok": True, **_network_view()}
 
 
 @router.get("/api/settings/language")
@@ -1549,7 +1567,7 @@ def api_get_services(_u=Depends(_require_auth)):
         "embedding": {
             "device": emb.get("device", "NPU"),
             "hf_model": emb.get("hf_model", "BAAI/bge-m3"),
-            "model_path": emb.get("model_path", ""),
+            "model_path": embedding_model_path(emb),
             "emb_enabled": emb.get("enabled", True),
         },
         "memory_embed": {
@@ -1753,7 +1771,12 @@ async def api_put_services_embedding(payload: dict, _u=Depends(_require_admin)):
     if "hf_model" in payload:
         emb["hf_model"] = str(payload["hf_model"])
     if "model_path" in payload:
-        emb["model_path"] = str(payload["model_path"])
+        # the card sends the path it shows: blank or the default itself is no choice — the key goes, the code's default applies
+        path = str(payload["model_path"] or "").strip()
+        if path in ("", default_embedding_model_path()):
+            emb.pop("model_path", None)
+        else:
+            emb["model_path"] = path
     if "emb_enabled" in payload:
         emb["enabled"] = bool(payload["emb_enabled"])
     config_store.write_yaml(_SERVICES_PATH, data, "gui:put_services_embedding")
@@ -2786,12 +2809,20 @@ async def api_put_aliases(payload: dict, _u=Depends(_require_admin)):
     return {"ok": True}
 
 
+# A node's AirPlay credentials (`token`, providers/airplay.py) are a secret: GET sends only whether they are set, and a
+# save that does not carry them keeps the stored ones.
+_NODE_SECRETS = ("token",)
+
+
 @router.get("/api/settings/nodes")
 def api_get_nodes(_u=Depends(_require_admin)):
     data = yaml.safe_load(_NODES_PATH.read_text(encoding="utf-8")) or {}
-    return {
-        "nodes": direct_node.with_direct(data.get("nodes") or {})
-    }  # P138 4b: this machine is always a node
+    view = {}
+    for nid, cfg in direct_node.with_direct(data.get("nodes") or {}).items():  # P138 4b: this machine is always a node
+        if isinstance(cfg, dict):
+            cfg = {k: v for k, v in cfg.items() if k not in _NODE_SECRETS} | {"has_token": bool(cfg.get("token"))}
+        view[nid] = cfg
+    return {"nodes": view}
 
 
 @router.put("/api/settings/nodes")
@@ -2815,6 +2846,12 @@ async def api_put_nodes(payload: dict, _u=Depends(_require_admin)):
             and prev.get("webhook_token")
         ):
             cfg["webhook_token"] = prev["webhook_token"]
+        if isinstance(cfg, dict):
+            cfg.pop("has_token", None)  # the GET view's flag is never stored
+            if isinstance(prev, dict):
+                for field in _NODE_SECRETS:
+                    if field not in cfg and prev.get(field):
+                        cfg[field] = prev[field]
     # P139 phase 2: a screen node that is new, got a new address or has no channels yet is probed once on save.
     to_probe = [
         nid
@@ -3092,7 +3129,7 @@ async def api_probe_node_channels(payload: dict, _u=Depends(_require_admin)):
 
 # ── SSH Nodes ──────────────────────────────────────────────────────────────────
 
-_SSH_NODES_PATH = Path("/kaare/configs/ssh_nodes.yaml")
+_SSH_NODES_PATH = ktsb_root() / "configs/ssh_nodes.yaml"
 
 
 @router.get("/api/settings/ssh-nodes")
@@ -3135,7 +3172,7 @@ async def api_test_ssh_node(payload: dict, _u=Depends(_require_admin)):
                     "-i",
                     ssh_key,
                     "-F",
-                    "/kaare/.ssh/config",
+                    f"{ktsb_root()}/.ssh/config",
                     "-o",
                     "BatchMode=yes",
                     "-o",
@@ -3286,8 +3323,13 @@ async def api_get_tool_permissions(_u=Depends(_require_admin)):
 
 @router.put("/api/admin/tool_permissions")
 async def api_put_tool_permissions(data: dict, _u=Depends(_require_admin)):
+    # The matrix writes only the keys it owns; anything else in the body (agent_tools from its own GET) is ignored, so
+    # a matrix opened before a change in Settings → Agenter never puts the old agent_tools back.
+    changes = {k: data[k] for k in TOOL_PERMISSION_MATRIX_KEYS if k in data}
+    if not changes:
+        return {"ok": False, "error": f"nothing to save — expected one of {', '.join(TOOL_PERMISSION_MATRIX_KEYS)}"}
     try:
-        save_tool_permissions(data)
+        update_tool_permissions(changes, "gui:tool_permissions")
         return {"ok": True}
     except Exception as e:
         return {"ok": False, "error": str(e)}
@@ -3301,9 +3343,7 @@ async def api_get_agent_tools(_u=Depends(_require_admin)):
 @router.put("/api/settings/agent_tools")
 async def api_put_agent_tools(data: dict, _u=Depends(_require_admin)):
     try:
-        current = get_tool_permissions()
-        current["agent_tools"] = data
-        save_tool_permissions(current)
+        update_tool_permissions({"agent_tools": data}, "gui:agent_tools")
         return {"ok": True}
     except Exception as e:
         return {"ok": False, "error": str(e)}
@@ -3442,8 +3482,8 @@ async def api_put_timer_settings(payload: dict, _u=Depends(_require_admin)):
 # Inner voices (Jing + Jang)
 # ---------------------------------------------------------------------------
 
-_JING_THOUGHTS_PATH = Path("/kaare/state/jing_thoughts.txt")
-_INNER_THOUGHTS_PATH = Path("/kaare/state/inner_thoughts.txt")
+_JING_THOUGHTS_PATH = ktsb_root() / "state/jing_thoughts.txt"
+_INNER_THOUGHTS_PATH = ktsb_root() / "state/inner_thoughts.txt"
 _VALID_PROVIDERS = {"openvino", "mlx", "cpu", "remote"}
 
 # docker-compose.yml hardcodes PROVIDER=openvino as the build-arg for both

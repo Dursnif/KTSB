@@ -44,10 +44,12 @@ from adapters.plex_adapter import (
 from adapters.plex_adapter import (
     session_for as _plex_session_for,
 )
+from kaare_core import access, turn_lang
 from kaare_core.config import get_service
 from kaare_core.ha import action_truth as truth
 from kaare_core.ha.entity_check import entity_status
 from kaare_core.media import plex_listener, plex_watch_tool
+from kaare_core.paths import ktsb_root
 from kaare_core.service_auth import service_headers
 from kaare_core.tools.executor_ha import (
     cast_choices,
@@ -84,7 +86,7 @@ async def _available_screens(candidates: list[tuple[str, str]]) -> list[tuple[st
 
 
 async def _play_media_via_ha(entity_id: str, content_type: str, content_id: str) -> str:
-    ha_url = yaml.safe_load(Path("/kaare/configs/services.yaml").read_text())["home_assistant"][
+    ha_url = yaml.safe_load((ktsb_root() / "configs/services.yaml").read_text())["home_assistant"][
         "url"
     ]
     headers = {
@@ -112,7 +114,7 @@ async def _play_media_via_ha(entity_id: str, content_type: str, content_id: str)
 
 
 def _load_radio_stations() -> list[dict]:
-    path = Path("/kaare/configs/radio_stations.yaml")
+    path = ktsb_root() / "configs/radio_stations.yaml"
     try:
         return yaml.safe_load(path.read_text()).get("stations", [])
     except Exception:
@@ -487,7 +489,7 @@ async def _ha_service_via_gateway(entity_id: str, action: str) -> str:
             r = await client.post(
                 f"{get_service('internal', 'ha_gateway')}/api/ha_apply",
                 json={"action": action, "entity_id": entity_id, "params": {}, "source": "kare-tool"},
-                headers=service_headers(),
+                headers={**service_headers(), **access.headers()},  # the gateway decides again (P120-u01)
             )
         data = r.json()
     except Exception as e:
@@ -641,7 +643,7 @@ async def _handle_media(arguments: dict[str, Any], lang: str = "nb") -> str:
 
 
 async def dispatch(name: str, arguments: dict) -> str:
-    lang = get_lang(arguments.get("_user_id", "global"))
+    lang = turn_lang.of_args(arguments, get_lang)
     if name == "media":
         return await _handle_media(arguments, lang)
     return f"[executor_media] Unknown tool: {name}"

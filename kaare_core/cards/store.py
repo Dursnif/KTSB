@@ -5,7 +5,9 @@ import re
 import secrets
 from pathlib import Path
 
-CARD_DIR = Path("/kaare/state/cards")
+from kaare_core.paths import ktsb_root
+
+CARD_DIR = ktsb_root() / "state/cards"
 MAX_BYTES = 5 * 1024 * 1024  # ~1000 recipe cards; a card is a few KB
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
