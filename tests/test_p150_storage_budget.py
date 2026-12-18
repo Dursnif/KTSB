@@ -104,7 +104,9 @@ def test_limits_come_from_the_existing_settings(house):
 
 def test_a_class_without_control_says_so(house):
     c = _by_key(budget.report())
-    assert c["logs"]["controlled"] is False and c["logs"]["limit_mb"] is None
+    # the ordinary logs have a limit since DT05 (storage_limits.logs_mb); media_history is still without one
+    assert c["media_history"]["controlled"] is False and c["media_history"]["limit_mb"] is None
+    assert c["logs"]["controlled"] is True
     assert c["argus"]["controlled"] is True
 
 
@@ -170,8 +172,11 @@ def test_unknown_group_is_refused_and_logs_scale_proportionally(house):
     # P150 phase 5: the logs group has limits now (the raw streams), so it no longer serves as «a group without control»
     with pytest.raises(ValueError):
         budget.set_group_limit("no_such_group", 500)
-    budget.set_group_limit("logs", 500)  # 700 + 300 defaults → half
-    assert limits.get_mb("raw_ha_events_mb") == 350 and limits.get_mb("raw_frigate_mqtt_mb") == 150
+    budget.set_group_limit("logs", 500)  # 700 + 300 + 2048 (the ordinary logs, DT05) defaults → 500/3048 of each
+    factor = 500 / 3048
+    assert limits.get_mb("raw_ha_events_mb") == round(700 * factor)
+    assert limits.get_mb("raw_frigate_mqtt_mb") == round(300 * factor)
+    assert limits.get_mb("logs_mb") == round(2048 * factor)
 
 
 def test_the_raw_ha_stream_is_measured_as_its_own_class(house):

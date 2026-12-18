@@ -30,6 +30,7 @@ from kaare_core.agents.mechanic.tools import (
     ask_with_tools,
 )
 from kaare_core.background import spawn
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.i18n import get_lang as _get_lang
 from kaare_core.tools.i18n import get_lang as _lang_for_notif
 from kaare_core.tools.i18n import t as _t_notif
@@ -39,7 +40,7 @@ log = logging.getLogger("mechanic.job_store")
 
 _JOB_TTL = 1800  # seconds — completed jobs kept this long before cleanup
 _CLEANUP_INTERVAL = 300
-_PENDING_DIR = Path("/kaare/state/pending_mechanic")
+_PENDING_DIR = ktsb_root() / "state/pending_mechanic"
 
 # job_id → {"status", "result", "created_at", "user_id", "injected"}
 _jobs: dict[str, dict] = {}
@@ -169,7 +170,7 @@ async def _mechanic_work(
             default = pers_path / "personlighet.md"
         personality = default.read_text(encoding="utf-8") if default.exists() else "Du er Mechanic."
 
-    memory_path = _Path("/kaare/state/mechanic_memory.md")
+    memory_path = ktsb_root() / "state/mechanic_memory.md"
     memory_block = ""
     try:
         memory_block = memory_path.read_text(encoding="utf-8").strip()

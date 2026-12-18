@@ -13,21 +13,21 @@ Exported: REFLEX_TOOLS, dispatch()
 import json
 import re
 from datetime import UTC, datetime
-from pathlib import Path
 
 import yaml
 
 import kaare_fastpath as _fp
 from kaare_core import config_store, receipts
 from kaare_core.memory.long_term import DB_PATH as _LTM_DB_PATH
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 from kaare_core.tools.i18n import get_lang, t
 from kaare_core.tools.trace_reader import get_recent_traces
 from kaare_core.users.contributors import contributor_allowed
 
-_RULES_PATH = Path("/kaare/configs/fastpath_rules.yaml")
-_PROPOSALS_PATH = Path("/kaare/state/reflex_proposals.json")
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_RULES_PATH = ktsb_root() / "configs/fastpath_rules.yaml"
+_PROPOSALS_PATH = ktsb_root() / "state/reflex_proposals.json"
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 
 REFLEX_TOOLS = {"write_reflex", "skriv_reflex"}
 

@@ -15,7 +15,7 @@ import yaml
 from kaare_core import config_migrations as cm
 from kaare_core import config_store as cs
 
-DEFAULTS = Path("/kaare/configs_default")
+DEFAULTS = Path(__file__).resolve().parents[1] / "configs_default"  # the templates under test, never a fixed /kaare
 RACE_ROUNDS = int(os.environ.get("P134_RACE_ROUNDS", "20"))
 
 USER_LLM = (

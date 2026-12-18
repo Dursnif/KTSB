@@ -111,11 +111,11 @@
           },
           "lat": {
             "label": "Breddegrad",
-            "hint": "GPS-breddegrad (f.eks. 62.21652)"
+            "hint": "GPS-breddegrad (f.eks. 48.86)"
           },
           "lon": {
             "label": "Lengdegrad",
-            "hint": "GPS-lengdegrad (f.eks. 5.64304)"
+            "hint": "GPS-lengdegrad (f.eks. 2.29)"
           },
           "timezone": {
             "label": "Tidssone",
@@ -147,6 +147,14 @@
         "trusted_proxies_hint": "Bare disse kan oppgi klientens adresse (X-Forwarded-For). IP, subnett eller vertsnavn, kommaseparert. Standard: caddy, 127.0.0.1, ::1. Legg til din egen reverse proxy her.",
         "api_docs_label": "API-dokumentasjon",
         "api_docs_hint": "Åpner /docs, /redoc og /openapi.json. Av som standard — kartet over alle endepunkter er nyttig for en angriper."
+      },
+      "network_unseen": {
+        "title": "Hjemme eller ikke?",
+        "description": "KTSB kan ikke se hvor tilkoblinger kommer fra på denne maskinen. Det gjelder ofte Windows og Mac, der alt kommer inn gjennom Docker.",
+        "label": "Behandle dem som",
+        "hint": "«Ikke hjemme» er tryggest: da må alle logge inn med egen PIN, og brukere som bare får lov hjemme, kommer ikke inn. «Hjemme» er enklest, men da behandles også den som kommer inn utenfra (for eksempel gjennom en åpnet port i ruteren) som om de var hjemme.",
+        "not_home": "Ikke hjemme (anbefalt)",
+        "home": "Hjemme"
       },
       "logs": {
         "title": "Logger og data",
@@ -306,6 +314,7 @@
       "provider_hint": "Hvilken type LLM-tjeneste",
       "base_url_hint_ollama": "Lokal Ollama-URL (f.eks. http://127.0.0.1:11441)",
       "base_url_hint_api": "API-endepunkt (f.eks. https://integrate.api.nvidia.com/v1)",
+      "base_url_hint_vllm": "vLLM-adresse uten /v1 (f.eks. http://127.0.0.1:8000)",
       "api_key_label": "API-nøkkel",
       "api_key_set_hint": "Satt ({{masked}}) — skriv ny for å oppdatere",
       "api_key_unset_hint": "Ikke satt — kreves for denne provideren",
@@ -1131,6 +1140,10 @@
             "label": "Påstått handling uten kall",
             "desc": "Kåre sier han har slått på lys, satt en timer, spurt Mechanic, markert noe som løst osv., men ingen slik handling med verktøyet kjørte."
           },
+          "unsourced_fact": {
+            "label": "Fakta uten kilde",
+            "desc": "Svaret sier et årstall, et tall eller et navn som fakta, i en runde der ingen kilde ble brukt (bibliotekets «ingen kilde»-svar teller ikke), og uten at svaret sier hvor sikkert det er eller at det kan være utdatert. Står i skygge: teller treff, endrer ingenting, lagrer aldri svarteksten."
+          },
           "visual_claim_no_image": {
             "label": "Ser uten bilde",
             "desc": "Svaret sier at Kåre ser noe, mens koden vet at ikke noe bilde kom til ham i denne runden (verken brukerens eget eller fra et bildeverktøy). Står i skygge: teller treff, endrer ingenting, lagrer aldri svarteksten."
@@ -1300,10 +1313,10 @@
       "builtin_warning": "Laster ned ca. 10 GB ved første oppstart.",
       "builtin_note_title": "Sørg for at COMPOSE_PROFILES inkluderer \"ollama\"",
       "builtin_note_body": "Standard .env.example har dette konfigurert. Kjør setup.sh for å bekrefte oppsettet, deretter docker compose up -d.",
-      "external_label": "Ekstern LLM-tjener",
-      "external_hint": "Du har Ollama, vLLM eller sky-API kjørende et annet sted.",
-      "external_url_label": "LLM-tjener URL",
-      "external_url_hint": "Kompatibel med Ollama og OpenAI-API (vLLM, LM Studio m.fl.)",
+      "external_label": "Ollama på en annen maskin",
+      "external_hint": "Du har Ollama kjørende et annet sted. vLLM eller et sky-API stilles inn per rolle under Innstillinger → LLM/Modeller etterpå.",
+      "external_url_label": "Adresse til Ollama-tjeneren",
+      "external_url_hint": "F.eks. http://192.168.1.20:11434 — dette steget setter bare Ollama-rollene.",
       "save_continue": "Lagre og fortsett",
       "skip": "Hopp over",
       "error_save": "Kunne ikke lagre LLM-kilde."
@@ -1332,7 +1345,8 @@
       "services": "Tjenester",
       "skipped": "hoppet over",
       "failed": "feil",
-      "ok_short": "ok"
+      "ok_short": "ok",
+      "stopped_on_purpose": "stoppet med vilje"
     },
     "test_run": {
       "title": "Testkjøring",
@@ -1350,6 +1364,7 @@
       "loading": "Laster tjenesteliste…",
       "restarting": "Starter…",
       "restarted": "Restartet ✓",
+      "not_ready": "Startet, men svarer ikke ennå",
       "restart": "Restart",
       "error": "Feil",
       "not_created": "Ikke startet (utenfor valgt distribusjonsprofil)",
@@ -1538,6 +1553,7 @@
       "running": "Oppdaterer til {{version}} …",
       "restarting": "KTSB starter på nytt — denne siden kobler seg til igjen av seg selv.",
       "done": "Oppdatert til {{version}}.",
+      "updated_on": "Oppdatert til {{version}} {{date}}.",
       "reload": "Last siden på nytt",
       "rolled_back": "Oppdateringen feilet, og KTSB er satt tilbake til {{version}}.",
       "failed": "Oppdateringen ble ikke gjennomført. Ingenting er endret.",
@@ -1551,12 +1567,14 @@
       "err_busy": "En oppdatering pågår allerede.",
       "err_no_home": "Installasjonsmappa er ikke satt opp for oppdatering fra GUI. Kjør setup.sh (Linux/macOS) eller setup.ps1 (Windows) én gang i installasjonsmappa, og deretter «docker compose up -d».",
       "err_no_compose": "Oppdateringstjenesten finner ikke installasjonsmappa. Kjør setup.sh / setup.ps1 én gang på nytt, og deretter «docker compose up -d».",
+      "err_moved_install": "Denne KTSB-mappa er flyttet eller kopiert, og oppdateringstjenesten peker fortsatt på den gamle mappa. Kjør setup.sh / setup.ps1 én gang i denne mappa, og deretter «docker compose up -d».",
       "err_no_docker_socket": "Oppdateringstjenesten har ikke tilgang til Docker.",
       "err_save_point_failed": "Kunne ikke lagre backup-punktet før oppdateringen. Ingenting er endret.",
       "err_updater_unreachable": "Oppdateringstjenesten svarer ikke.",
       "err_nothing_to_roll_back_to": "Det finnes ingen forrige versjon å gå tilbake til.",
       "err_generic": "Noe gikk galt.",
       "phase": {
+        "save_point": "Lagrer et sikkerhetspunkt (kan ta et minutt)",
         "preflight": "Sjekker at oppdateringen kan kjøres",
         "download": "Laster ned installasjonspakken",
         "verify_bundle": "Sjekker signatur og sjekksum",
@@ -1617,9 +1635,16 @@
       "admin": "Admin",
       "household": "Husstand",
       "stranger": "Fremmed"
+    },
+    "net_unseen": {
+      "title": "KTSB kan ikke se hvor tilkoblinger kommer fra på denne maskinen",
+      "body": "Nå behandles alle som hjemme, slik som før oppdateringen. Velg selv om det skal være sånn.",
+      "choose": "Velg her",
+      "close": "Lukk"
     }
   },
   "login": {
+    "first_login_hint": "Første gang? Logg inn som «admin» med engangskoden oppsettet viste deg. Du finner den også i vinduet/terminalen der du startet KTSB (eller med `docker compose logs kaare-api`), og i fila state/users/first_login_code. Etterpå velger du din egen PIN.",
     "title": "Kåre",
     "subtitle": "Logg inn for å fortsette",
     "reauth_subtitle": "Tjenesten ble restartet. Oppgi PIN for å gjenopprette historikken.",
@@ -3259,7 +3284,7 @@
       "title": "SSH-noder",
       "body": "SSH-noder er maskiner i nettverket Kåre kan kjøre kommandoer på. Konfigurer her, bruk via «ssh_kommando»-verktøyet i chatten.",
       "item_1": "Nodetype: Linux/standard SSH (port 22, valgfri bruker) eller HA OS (port 2222, root, kun ha-kommandoer tillatt).",
-      "item_2": "Tillat sudo — Aktiver per node og legg til eksakt hvilke sudo-kommandoer som er tillatt. Kun listede kommandoer godtas. Uten egne sudo-kommandoer kan Mechanic bare lese; en sudo-kommando du legger inn her får kjøre selv om den endrer noe (men aldri kjedet med ; && $( >).",
+      "item_2": "Tillat sudo — Slå på per node og legg inn nøyaktig hvilke sudo-kommandoer som er tillatt. Bare hele, listede kommandoer godtas – ingen ekstra argumenter. Er bryteren AV, kjøres ingen sudo på noden, selv om lista har kommandoer. Uten egne sudo-kommandoer kan Mechanic bare lese; en sudo-kommando du legger inn her får kjøre selv om den endrer noe (men aldri kjedet med ; && $( >).",
       "item_3": "Test tilkobling — Trykk knappen for å verifisere SSH-oppkoblingen direkte i GUI-et."
     },
     "verktoy_timer": {

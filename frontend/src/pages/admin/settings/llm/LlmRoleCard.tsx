@@ -557,7 +557,7 @@ export function LlmRoleCard({ role, config, onSaved, allConfigs, allowDockerCont
             </Select>
           </FieldRow>
 
-          <FieldRow label="Base URL" hint={isOllama ? t("settings.llm.base_url_hint_ollama") : t("settings.llm.base_url_hint_api")}>
+          <FieldRow label="Base URL" hint={isVllm ? t("settings.llm.base_url_hint_vllm") : isOllama ? t("settings.llm.base_url_hint_ollama") : t("settings.llm.base_url_hint_api")}>
             <div className="flex gap-2">
               <input
                 value={local.base_url}

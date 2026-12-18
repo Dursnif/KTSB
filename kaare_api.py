@@ -32,6 +32,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 import kaare_core.app_state as app_state
 from adapters.llm_adapter import ask_llm, ask_llm_cloud
+from kaare_core import access as _access
 from kaare_core import cors as _cors
 from kaare_core import log_buffer
 from kaare_core.agents.miss_kare.evaluator import evaluate as _miss_kare_evaluate
@@ -53,6 +54,7 @@ from kaare_core.llm_model_check import log_missing_models
 from kaare_core.memory.knowledge_import import import_legacy_state
 from kaare_core.memory.learning_store import backfill_themes, import_legacy_kare_list
 from kaare_core.memory.short_term import STMRegistry
+from kaare_core.paths import ktsb_root
 from kaare_core.rate_limiter import check_rate_limit as _rate_check
 from kaare_core.routers.router_argus import router as argus_router
 from kaare_core.routers.router_backup import router as backup_router
@@ -120,7 +122,7 @@ except Exception as _e:
     _voice_manager_ok = False
     logging.getLogger("kaare_api").warning("voice_manager not available: %s", _e)
 
-ROUTE_LOG = "/kaare/logs/route_decisions.log"
+ROUTE_LOG = f"{ktsb_root()}/logs/route_decisions.log"
 os.makedirs(os.path.dirname(ROUTE_LOG), exist_ok=True)
 
 
@@ -221,7 +223,7 @@ def _normalize_text(text: str) -> str:
 with open(CAPABILITY_MAP_PATH, encoding="utf-8") as f:
     app_state.CAPABILITY_MAP = yaml.safe_load(f)
 
-ALIASES_PATH = "/kaare/configs/aliases.yaml"
+ALIASES_PATH = f"{ktsb_root()}/configs/aliases.yaml"
 
 try:
     with open(ALIASES_PATH, encoding="utf-8") as f:
@@ -233,7 +235,7 @@ if isinstance(app_state.ALIASES, dict) and "aliases" in app_state.ALIASES:
     app_state.ALIASES = app_state.ALIASES.get("aliases") or {}
 
 
-LANG_NORMALIZE_PATH = "/kaare/configs/lang_normalize.yaml"
+LANG_NORMALIZE_PATH = f"{ktsb_root()}/configs/lang_normalize.yaml"
 try:
     with open(LANG_NORMALIZE_PATH, encoding="utf-8") as f:
         _sv = yaml.safe_load(f) or {}
@@ -242,7 +244,7 @@ except Exception:
     app_state.LANG_NORMALIZE = {}
 
 
-HA_LOG_PATH = "/kaare/argus_inbox/ha_bridge.log"
+HA_LOG_PATH = f"{ktsb_root()}/argus_inbox/ha_bridge.log"
 os.makedirs(os.path.dirname(HA_LOG_PATH), exist_ok=True)
 
 
@@ -294,7 +296,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 async def _shutdown():
     _log = logging.getLogger("kaare_api")
     try:
-        app_state.STM_REGISTRY.snapshot_all("/kaare/state/stm_users")
+        app_state.STM_REGISTRY.snapshot_all(f"{ktsb_root()}/state/stm_users")
         _log.info("STM snapshots saved on shutdown")
     except Exception as _e:
         _log.warning("STM snapshot on shutdown failed: %s", _e)
@@ -368,7 +370,7 @@ async def _startup():
 
 def _stm_cfg() -> dict:
     try:
-        return yaml.safe_load(Path("/kaare/configs/settings.yaml").read_text()).get("stm", {})
+        return yaml.safe_load((ktsb_root() / "configs/settings.yaml").read_text()).get("stm", {})
     except Exception:
         return {}
 
@@ -411,8 +413,8 @@ def _restore_stm() -> None:
     """Migrate legacy snapshot to per-user files, load snapshots, load per-user daily summaries."""
 
     logger = logging.getLogger("kaare_api")
-    new_dir = "/kaare/state/stm_users"
-    old_path = "/kaare/state/stm_snapshot.json"
+    new_dir = f"{ktsb_root()}/state/stm_users"
+    old_path = f"{ktsb_root()}/state/stm_snapshot.json"
     try:
         if not Path(new_dir).exists() and Path(old_path).exists():
             migrated = app_state.STM_REGISTRY.migrate_legacy_snapshot(old_path, new_dir)
@@ -445,8 +447,8 @@ async def _stm_snapshot_loop() -> None:
     logger = logging.getLogger("kaare_api")
 
     cfg = _stm_cfg()
-    snapshot_dir = "/kaare/state/stm_users"
-    history_dir = Path(cfg.get("history_dir", "/kaare/state/stm_history"))
+    snapshot_dir = f"{ktsb_root()}/state/stm_users"
+    history_dir = Path(cfg.get("history_dir") or f"{ktsb_root()}/state/stm_history")
     interval = int(cfg.get("snapshot_interval_seconds", 300))
 
     last_date = datetime.now(UTC).date()
@@ -487,7 +489,7 @@ async def _start_mqtt():
 
 def _load_reflection_config() -> tuple[bool, int]:
     try:
-        cfg = yaml.safe_load(Path("/kaare/configs/settings.yaml").read_text()).get(
+        cfg = yaml.safe_load((ktsb_root() / "configs/settings.yaml").read_text()).get(
             "kare_reflection", {}
         )
         return bool(cfg.get("enabled", False)), int(cfg.get("interval_seconds", 600))
@@ -499,7 +501,7 @@ app_state._REFLECTION_ENABLED, app_state._JANG_INTERVAL_S = _load_reflection_con
 
 # DT04 R0.8: «same-host» is the default and the fallback (was «*» — any website could call the API from a household
 # browser). Origins the user lists, and an explicit «*», work as before (kaare_core/cors.py).
-_cors_origins: list = _cors.read_origins(Path("/kaare/configs/settings.yaml"))
+_cors_origins: list = _cors.read_origins(ktsb_root() / "configs/settings.yaml")
 
 
 # kaare_api's own middleware is pure ASGI (P145): it never reads the request body ahead or answers receive() for
@@ -605,7 +607,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 def _create_stm_registry() -> STMRegistry:
     """Create STMRegistry with per-user STM parameters from settings.yaml."""
     try:
-        cfg = yaml.safe_load(Path("/kaare/configs/settings.yaml").read_text())
+        cfg = yaml.safe_load((ktsb_root() / "configs/settings.yaml").read_text())
         c = cfg.get("stm", {})
         kwargs = {
             "dialog_max_turns": int(c.get("dialog_max_turns", 40)),
@@ -701,7 +703,7 @@ async def api_reload(_u=Depends(_require_admin)):
         errors.append(f"core_config: {e}")
 
     try:
-        _svc_cfg = await read_yaml("/kaare/configs/services.yaml") or {}
+        _svc_cfg = await read_yaml(f"{ktsb_root()}/configs/services.yaml") or {}
         _ha_url = _svc_cfg.get("home_assistant", {}).get("url", "")
         if not _ha_url:
             reloaded.append("gateway: skipped (HA not configured)")
@@ -736,7 +738,7 @@ async def api_reload(_u=Depends(_require_admin)):
     }
 
 
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 
 
 def _get_kare_lang() -> str:
@@ -965,6 +967,14 @@ async def generate(request: PromptRequest, http: Request):
             return {"text": _fpt("vpn_blocked")}
         _block_ha_write = _vpn_access == "ai_only"
 
+    # The request's context for the one gate (P120-u01): set once here, carried through the turn and its tasks.
+    # A KTSB service (a firing timer, the work round) sends the origin its content had; it can only raise the source's own
+    # floor, never lower it (s06 R12-1: no laundering of camera/web text into a «house» turn).
+    _origin = _access.SOURCE_ORIGIN.get(source, _access.ORIGIN_HOUSE)
+    if _is_service:
+        _origin = _access.stricter(_origin, _access.origin_from_headers(http.headers) or _origin)
+    _access.enter(_access.make(rid=rid, user_id=user_id, network=_network_ctx, source=source, origin=_origin))
+
     fast = match_fastpath(prompt)
     _route_log("fastpath_check", rid=rid, hit=bool(fast))
     if fast:
@@ -990,9 +1000,15 @@ async def generate(request: PromptRequest, http: Request):
             _route_log("fastpath_os_done", rid=rid, os_action=fast.get("action"))
             return {"text": text}
 
-        # Device control routes (ha + mqtt) — blocked for ai_only VPN access
-        if _block_ha_write:
-            return {"text": _fpt("ha_blocked")}
+        # Device control routes (ha + mqtt): the same gate as every tool call — role, network level, origin
+        _gate = _access.decide(
+            _access.MQTT if route == "mqtt_fastpath" else _access.FASTPATH,
+            {"action": fast.get("action"), "entity_id": fast.get("entity_id", "")},
+            lang=get_lang(user_id),
+        )
+        if not _gate:
+            _route_log("fastpath_refused", rid=rid, step=_gate.step)
+            return {"text": _gate.text}
 
         if route == "mqtt_fastpath":
             _topic = fast.get("topic", "")
@@ -1027,7 +1043,7 @@ async def generate(request: PromptRequest, http: Request):
                 r = await client.post(
                     f"{get_service('internal', 'ha_gateway')}/api/nl_apply",
                     json=ha_payload,
-                    headers=_service_headers(),
+                    headers={**_service_headers(), **_access.headers()},  # the gateway decides again (P120-u01)
                 )
             out = r.json()
             print(f"[KÅRE] FASTPATH RESULTAT: {out}")
@@ -1182,7 +1198,7 @@ async def api_chat_history(user_id: str = "global", limit: int = 60, _u=Depends(
 
     needs_unlock = False
     if user_id != "global":
-        enc_path = Path("/kaare/state/stm_users") / f"{user_id}.enc"
+        enc_path = ktsb_root() / "state/stm_users" / f"{user_id}.enc"
         if enc_path.exists() and get_session_key_sync(user_id) is None:
             needs_unlock = True
 
@@ -1248,7 +1264,7 @@ def api_agent_messages(limit: int = 50, _u=Depends(_require_admin)):
     return get_ltm().get_agent_messages(limit=limit)
 
 
-METRICS_LOG = "/kaare/logs/metrics_requests.log"
+METRICS_LOG = f"{ktsb_root()}/logs/metrics_requests.log"
 os.makedirs(os.path.dirname(METRICS_LOG), exist_ok=True)
 
 
@@ -1317,7 +1333,6 @@ class MetricsMiddleware:
 app.add_middleware(MetricsMiddleware)
 import logging as _l
 import logging as _ll
-from pathlib import Path
 
 import httpx as _hx
 import psutil
@@ -1376,7 +1391,7 @@ def _iter_metrics(lines_max=50000):
 def api_tools_recent(n: int = 100, _u=Depends(_require_admin)):
     """Siste N tool-kall + aktive timere + timer-counts per bruker. Brukes av admin Tools-fane."""
 
-    tool_log = Path("/kaare/logs/tool_calls.log")
+    tool_log = ktsb_root() / "logs/tool_calls.log"
     log_buffer.flush(tool_log)  # include lines still buffered in RAM in this process (P131)
     calls = []
     try:

@@ -136,3 +136,10 @@ def test_enforcer_ran_calls_gives_the_turn_facts():
     e.record_call("camera", {"action": "answer_question"}, CALL_RAN)
     e.record_call("ha_control", {"action": "turn_on"}, CALL_REFUSED)
     assert e.ran_calls() == [("camera", "answer_question")]
+
+
+@pytest.fixture(autouse=True)
+def _events_have_pictures(monkeypatch):
+    """DT05-s02: a question is offered only with a kept picture. These tests are about other rules, so their events
+    count as pictured (the picture filter itself: tests/test_dt05_s02_no_picture.py)."""
+    monkeypatch.setattr(questions.frigate_store, "has_snapshot", lambda _event_id: True)

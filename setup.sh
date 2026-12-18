@@ -263,17 +263,24 @@ if [[ ! -f "$ENV_FILE" ]]; then
 fi
 
 # Build COMPOSE_PROFILES value
+# One rule with setup.ps1: «full» (speech and search models loaded at start) only when Docker can give the model a GPU of
+# its own — NVIDIA, AMD (ROCm) or an Intel Arc card here. An Intel iGPU is a small machine: «medium», as on Windows.
 PROFILES="medium"
-if [[ "$GPU_TYPE" != "none" ]]; then
+if [[ "$GPU_TYPE" != "none" && ! ( "$GPU_TYPE" == "intel" && "$INTEL_GPU_TYPE" == "intel-igpu" ) ]]; then
   PROFILES="full"
 fi
-if [[ "${OLLAMA_CHOICE,,}" == "y" || "${OLLAMA_CHOICE,,}" == "yes" || "$OLLAMA_CHOICE" == "" ]]; then
+# Lowercase with tr — macOS ships bash 3.2, which has no ${var,,}
+OLLAMA_LC="$(printf '%s' "$OLLAMA_CHOICE" | tr '[:upper:]' '[:lower:]')"
+if [[ "$OLLAMA_LC" == "y" || "$OLLAMA_LC" == "yes" || "$OLLAMA_CHOICE" == "" ]]; then
   PROFILES="ollama,$PROFILES"
 fi
 
 # Update COMPOSE_PROFILES in .env
 if grep -q "^COMPOSE_PROFILES=" "$ENV_FILE"; then
-  sed -i "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=$PROFILES|" "$ENV_FILE"
+  # via a temp file — `sed -i` differs between GNU (Linux) and BSD (macOS) sed
+  PROFILES_TMP="$(mktemp)"
+  sed "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=$PROFILES|" "$ENV_FILE" > "$PROFILES_TMP" && cat "$PROFILES_TMP" > "$ENV_FILE"
+  rm -f "$PROFILES_TMP"
 else
   echo "COMPOSE_PROFILES=$PROFILES" >> "$ENV_FILE"
 fi
@@ -315,7 +322,8 @@ if [[ -d "$SCRIPT_DIR/.git" ]] && command -v git >/dev/null 2>&1; then
     echo "  Converting it lets KTSB update itself from the Maintenance page; git pull is then no longer used."
     read -rp "  Convert now? [Y/n]: " CONVERT_CHOICE
     CONVERT_CHOICE="${CONVERT_CHOICE:-y}"
-    if [[ "${CONVERT_CHOICE,,}" == "y" || "${CONVERT_CHOICE,,}" == "yes" ]]; then
+    CONVERT_LC="$(printf '%s' "$CONVERT_CHOICE" | tr '[:upper:]' '[:lower:]')"
+    if [[ "$CONVERT_LC" == "y" || "$CONVERT_LC" == "yes" ]]; then
       CHANGED="$(git -C "$SCRIPT_DIR" status --porcelain -- docker-compose.yml docker-compose.gpu.yml .env.example setup.sh setup.ps1 docker 2>/dev/null || true)"
       if [[ -n "$CHANGED" ]]; then
         echo "  ! Your own changes in these files will be replaced by future updates —"
@@ -340,6 +348,36 @@ if [[ -f "$SCRIPT_DIR/VERSION" ]] && ! grep -q "^KTSB_VERSION=." "$ENV_FILE"; th
   set_env KTSB_VERSION "$(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION")"
   echo "  ✓ KTSB_VERSION=$(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION") written to .env"
 fi
+
+# >>> first-login-code
+# P120-u01 E7: a fresh install's first login uses a one-time code instead of a public PIN. Made here so you see it now;
+# KTSB reads the same file at its first start (and makes one itself if setup never ran). Removed at the first PIN change.
+USERS_DIR="$SCRIPT_DIR/state/users"
+CODE_FILE="$USERS_DIR/first_login_code"
+if [[ ! -f "$USERS_DIR/users.db" && ! -f "$CODE_FILE" ]]; then
+  while :; do
+    CODE_N="$(od -An -tu4 -N4 /dev/urandom | tr -d ' \n')"
+    CODE="$(printf '%06d' "$((CODE_N % 1000000))")"
+    case "$CODE" in  # never a simple code (all the same digit, or a plain run up or down)
+      000000|111111|222222|333333|444444|555555|666666|777777|888888|999999) continue ;;
+      012345|123456|234567|345678|456789|987654|876543|765432|654321|543210) continue ;;
+    esac
+    break
+  done
+  mkdir -p "$USERS_DIR"
+  (umask 077 && printf '%s\n' "$CODE" > "$CODE_FILE")
+  chmod 600 "$CODE_FILE"
+fi
+if [[ -f "$CODE_FILE" && ! -f "$USERS_DIR/users.db" ]]; then
+  CODE="$(tr -d ' \r\n' < "$CODE_FILE")"
+  echo ""
+  echo "  ┌────────────────────────────────────────────────────────────────┐"
+  echo "  │  First login: user admin, one-time code $CODE                 │"
+  echo "  │  You choose your own PIN right after.                          │"
+  echo "  │  (The code is also in state/users/first_login_code.)           │"
+  echo "  └────────────────────────────────────────────────────────────────┘"
+fi
+# <<< first-login-code
 
 echo ""
 echo "=== Next steps ==="

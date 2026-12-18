@@ -83,6 +83,41 @@ def test_reader_waits_on_a_segment_that_may_still_get_lines(raw):
     assert len(lines) == 3 and st["segment"] == "2026-11-13.log", "stays until the old segment is quiet"
 
 
+def test_a_finished_segment_with_a_nul_tail_is_left_not_waited_on(raw):
+    """P170 B1: the 2026-11-20 power cut left 2 470 NUL bytes at the end of the day's segment; Argus waited for a newline
+    that can never come and read no HA events for nine days. A quiet segment with a newer one after it is finished."""
+    p = _seg(raw, "ha_events", "2026-11-13.log", range(3))
+    with open(p, "ab") as f:
+        f.write(b"\0" * 2470)
+    t = time.time() - 600
+    os.utime(p, (t, t))
+    _seg(raw, "ha_events", "2026-11-14.log", range(2))
+    lines, st, gaps = rawlog.read_new("ha_events", {})
+    assert len(lines) == 5 and st["segment"] == "2026-11-14.log"
+    assert gaps == ["2026-11-13.log:tail"], "the skipped tail is reported as a gap"
+
+
+def test_a_cut_last_line_in_a_finished_segment_is_skipped_as_a_gap(raw):
+    p = _seg(raw, "ha_events", "2026-11-13.log", range(3))
+    with open(p, "ab") as f:
+        f.write(b'{"ts": "2026-11-13T10:59:00+00:00", "i": 9')  # cut mid-write
+    t = time.time() - 600
+    os.utime(p, (t, t))
+    _seg(raw, "ha_events", "2026-11-14.log", range(2))
+    lines, st, gaps = rawlog.read_new("ha_events", {})
+    assert len(lines) == 5 and st["segment"] == "2026-11-14.log" and gaps == ["2026-11-13.log:tail"]
+
+
+def test_an_unfinished_line_in_the_newest_segment_still_waits(raw):
+    p = _seg(raw, "ha_events", "2026-11-14.log", range(2))
+    with open(p, "ab") as f:
+        f.write(b'{"ts": "2026-11-14T10:59:00')
+    t = time.time() - 600
+    os.utime(p, (t, t))
+    lines, st, gaps = rawlog.read_new("ha_events", {})
+    assert len(lines) == 2 and st["segment"] == "2026-11-14.log" and not gaps and st["offset"] < p.stat().st_size
+
+
 def test_a_deleted_segment_is_a_gap_not_a_reread(raw):
     _seg(raw, "ha_events", "2026-11-14.log", range(2))
     lines, _st, gaps = rawlog.read_new("ha_events", {"segment": "2026-11-10.log", "offset": 500})

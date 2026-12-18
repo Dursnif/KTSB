@@ -29,13 +29,15 @@ from pathlib import Path
 
 import yaml
 
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 from adapters import llm_adapter as _llm_ctx
 from adapters import lovdata_adapter
+from kaare_core import access
 
 # P118 B5: the dev slot (agenda → Janus + Kåre → verified findings → morning report) replaces the
 # persona debate in kaare_dev_meeting.py, which stays on disk unused (rule 1).
@@ -43,7 +45,7 @@ from kaare_core.dev_slot.config import get_dev_slot_config
 from kaare_core.dev_slot.run import main as dev_slot_main
 from kaare_core.frigate_user import store as frigate_store
 from kaare_core.memory import knowledge_reflection, meeting_activity
-from kaare_core.storage import rawlog
+from kaare_core.storage import log_limits, rawlog
 from kaare_core.users.store import list_users
 from kaare_night_runner import acquire_run_lock
 from kaare_nightjob import run_nightjob
@@ -63,7 +65,7 @@ except ImportError:
 # own file handler on top so all module loggers (nightjob, reflection, dev_meeting)
 # also write here. Never on import: a test importing this module wrote fake errors
 # into the live log (P144-s14, 2026-10-27).
-_LOG_PATH = Path("/kaare/logs/night_sequence.log")
+_LOG_PATH = ktsb_root() / "logs/night_sequence.log"
 
 log = logging.getLogger("night_sequence")
 
@@ -80,8 +82,8 @@ def attach_file_log(path: Path = _LOG_PATH) -> logging.Handler | None:
     return handler
 
 # ── Constants ─────────────────────────────────────────────────────────────────
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
-_LOCK_PATH = Path("/kaare/state/meeting_active.lock")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
+_LOCK_PATH = ktsb_root() / "state/meeting_active.lock"
 
 _TIMEOUT_NIGHTJOB = 3600  # 60 min
 _TIMEOUT_PORTRAIT = 1800  # 30 min
@@ -132,7 +134,7 @@ async def _run_retention_cleanup(settings: dict) -> None:
     interactions_days = int(cfg.get("interactions_retention_days", 0))
     episodes_days = int(cfg.get("episodes_retention_days", 0))
 
-    db_path = Path("/kaare/state/memory/interactions.db")
+    db_path = ktsb_root() / "state/memory/interactions.db"
 
     deleted_total = 0
 
@@ -190,6 +192,13 @@ async def _run_raw_log_retention() -> dict:
     return rep
 
 
+async def _run_log_retention() -> dict:
+    """The ordinary logs' night step (kaare_core.storage.log_limits.run_retention): over the GUI limit → oldest lines go."""
+    rep = await asyncio.to_thread(log_limits.run_retention)
+    log.info("[log_retention] %s", rep)
+    return rep
+
+
 def _dev_slot_timeout() -> int:
     """Hard stop for the dev slot step: the GUI time budget plus room for S6 and the report, never
     below the old fixed 60 min. A fixed 60 min killed the slot before its report whenever the
@@ -207,6 +216,7 @@ async def _step(name: str, coro, timeout: int) -> bool:
     log.info("=== [%s] starting (timeout=%ds, rid=%s) ===", name, timeout, rid)
     t_start = time.monotonic()
     _rid_tok, _src_tok = _llm_ctx._current_rid.set(rid), _llm_ctx._current_source.set(f"night_{name}")
+    _acc_tok = access.system(access.KARE, rid=rid, source=f"night_{name}")  # KTSB's own job (P120-u01)
     try:
         await asyncio.wait_for(coro, timeout=timeout)
         elapsed = int(time.monotonic() - t_start)
@@ -223,6 +233,7 @@ async def _step(name: str, coro, timeout: int) -> bool:
     finally:
         _llm_ctx._current_rid.reset(_rid_tok)
         _llm_ctx._current_source.reset(_src_tok)
+        access.leave(_acc_tok)  # the next step starts on its own context, never this step's origin
 
 
 async def _run_reflection_all_users(users: list[str], skip_idle: bool = True) -> None:
@@ -258,6 +269,7 @@ async def run_sequence() -> None:
     # Step 0c: raw log archive (P150) — split the old single files once Argus is past them, then delete whole old day
     # files over the GUI limit (Settings → Logs/Storage). Never cuts a file; Argus and Kåre keep running.
     await _step("raw_log_retention", _run_raw_log_retention(), _TIMEOUT_RAW_LOG_RETENTION)
+    await _step("log_retention", _run_log_retention(), _TIMEOUT_RAW_LOG_RETENTION)
 
     # Step 1: LTM compression, STM daily summary, Jing ingestion, Qdrant indexing
     await _step("nightjob", run_nightjob(), _TIMEOUT_NIGHTJOB)

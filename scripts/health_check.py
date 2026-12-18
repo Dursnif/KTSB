@@ -21,7 +21,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import httpx
 import yaml
+
+from kaare_core.llm_url import vllm_url
+
+# DT05 fix: the one vLLM address builder (needs PYTHONPATH=/kaare, like the module checks below)
+from kaare_core.paths import ktsb_root
 
 # ── ANSI colours ────────────────────────────────────────────────────────────
 
@@ -49,6 +55,9 @@ def head(msg: str) -> str:
     return f"\n{BOLD}{CYAN}{msg}{RESET}"
 
 
+CONFIG_DIR = ktsb_root() / "configs"
+DOCKER_SOCKET = "/var/run/docker.sock"
+
 # ── Modules to import-check ──────────────────────────────────────────────────
 #
 # Voice provider modules marked VOICE_VENV need pychromecast / pyatv /
@@ -60,6 +69,7 @@ VOICE_VENV = {
     # wyoming, pychromecast, pyatv, aioesphomeapi, async-upnp-client
     "kaare_core.voice.registry",  # imports all providers (including DLNA)
     "kaare_core.voice.wyoming_server",  # imports wyoming.*
+    "kaare_core.voice.providers.wyoming",  # imports wyoming_server → wyoming.* (only the voice bridge loads it)
     "kaare_core.voice.providers.chromecast",
     "kaare_core.voice.providers.airplay",
     "kaare_core.voice.providers.dlna",
@@ -196,11 +206,11 @@ def _build_services() -> list[tuple[str, str]]:
     Falls back to 127.0.0.1 defaults if configs are missing.
     """
     try:
-        svc = yaml.safe_load(Path("/kaare/configs/services.yaml").read_text()) or {}
+        svc = yaml.safe_load((CONFIG_DIR / "services.yaml").read_text()) or {}
     except Exception:
         svc = {}
     try:
-        llm = yaml.safe_load(Path("/kaare/configs/llm.yaml").read_text()) or {}
+        llm = yaml.safe_load((CONFIG_DIR / "llm.yaml").read_text()) or {}
     except Exception:
         llm = {}
 
@@ -216,10 +226,6 @@ def _build_services() -> list[tuple[str, str]]:
     sem_embed = _u(internal.get("semantic_embed"), "http://127.0.0.1:11500")
     embed = _u(ollama.get("embed"), "http://127.0.0.1:11446")
     qdrant = _u(storage.get("qdrant"), "http://127.0.0.1:6333")
-    ollama_kare = _u(ollama.get("kare"), "http://127.0.0.1:11434")
-    ollama_miss = _u(ollama.get("miss_kare"), "http://127.0.0.1:11445")
-    ollama_lib = _u(ollama.get("library"), "http://127.0.0.1:11447")
-
     mem_embed_enabled = svc.get("memory_embed", {}).get("enabled", False)
     bge_embed_enabled = svc.get("embedding", {}).get("enabled", True)
 
@@ -235,16 +241,50 @@ def _build_services() -> list[tuple[str, str]]:
 
     default_llm = llm.get("default", {})
     if default_llm.get("provider") == "vllm":
-        vllm_url = _u(default_llm.get("base_url"), "http://127.0.0.1:11440")
-        services.append(("vLLM", vllm_url + "/v1/models"))
+        vllm_base = _u(default_llm.get("base_url"), "http://127.0.0.1:11440")
+        services.append(("vLLM", vllm_url(vllm_base, "/v1/models")))
 
-    services.append(("Ollama (main)", ollama_kare + "/"))
-    if ollama_miss != ollama_kare:
-        services.append(("Ollama miss_kare", ollama_miss + "/"))
-    if ollama_lib not in (ollama_kare, ollama_miss):
-        services.append(("Ollama library", ollama_lib + "/"))
-
+    # the model instances are checked in check_services from llm.yaml (`_model_endpoints`) — services.yaml `ollama.*`
+    # is only written beside llm.yaml by the GUI's Ollama-source switch and is not what the roles use (BUG-log 2026-12-06)
     return services
+
+
+def _model_endpoints() -> list[tuple[str, str, str]]:
+    """(name, url, container) per Ollama address the roles in llm.yaml use — the one source the roles read (rule 25).
+    A role with `enabled: false` is not checked; one address shared by several roles is one check, named by them."""
+    try:
+        llm = yaml.safe_load((CONFIG_DIR / "llm.yaml").read_text()) or {}
+    except Exception:
+        llm = {}
+    by_url: dict[str, dict] = {}
+    for role, cfg in sorted(llm.items()):
+        if not isinstance(cfg, dict) or cfg.get("provider") != "ollama" or cfg.get("enabled") is False:
+            continue
+        url = str(cfg.get("base_url") or "").rstrip("/")
+        if not url:
+            continue
+        hit = by_url.setdefault(url + "/", {"roles": [], "container": ""})
+        hit["roles"].append(role)
+        hit["container"] = hit["container"] or str(cfg.get("container") or "")
+    return [(f"Ollama ({', '.join(v['roles'])})", url, v["container"]) for url, v in by_url.items()]
+
+
+def _container_state(name: str) -> dict | None:
+    """Docker's own State of a container (Status, ExitCode …) over the local socket; None when unknown. Never raises."""
+    if not name or not Path(DOCKER_SOCKET).exists():
+        return None
+    try:
+        with httpx.Client(transport=httpx.HTTPTransport(uds=DOCKER_SOCKET), base_url="http://docker", timeout=3.0) as c:
+            r = c.get(f"/containers/{name}/json")
+            return (r.json() or {}).get("State") if r.status_code == 200 else None
+    except Exception:
+        return None
+
+
+def _stopped_on_purpose(state: dict | None) -> bool:
+    """A container that exited normally (exit code 0 — `docker stop`, or stopped from the GUI) was stopped on purpose; a
+    crash exits non-zero, and a restarting or missing container is not «stopped»."""
+    return bool(state) and state.get("Status") == "exited" and state.get("ExitCode") == 0
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -302,7 +342,7 @@ def check_imports() -> tuple[int, int, int, list[dict]]:
 def check_configs() -> tuple[int, int, list[dict]]:
     """Returns (passed, failed, error_list)."""
     errors: list[dict] = []
-    config_dir = Path("/kaare/configs")
+    config_dir = CONFIG_DIR
     passed = failed = 0
     for filename, required_keys in CONFIG_RULES:
         path = config_dir / filename
@@ -340,6 +380,16 @@ def check_services() -> tuple[int, int, list[dict]]:
         success, detail = _check_url(url)
         results.append({"name": name, "url": url, "ok": success, "detail": detail})
         if success:
+            passed += 1
+        else:
+            failed += 1
+    for name, url, container in _model_endpoints():
+        success, detail = _check_url(url)
+        row = {"name": name, "url": url, "ok": success, "detail": detail}
+        if not success and _stopped_on_purpose(_container_state(container)):
+            row.update(ok=True, stopped=True, detail=f"stopped on purpose (container {container} exited normally)")
+        results.append(row)
+        if row["ok"]:
             passed += 1
         else:
             failed += 1
@@ -383,7 +433,9 @@ def _run_human(no_live: bool) -> int:
         svc_ok, svc_err, svc_results = check_services()
         for r in svc_results:
             label = f"{r['name']:<22} {r['url']}"
-            if r["ok"]:
+            if r.get("stopped"):
+                print(f"  {warn(label)}  — {r['detail']}")
+            elif r["ok"]:
                 print(f"  {ok(label)}  — {r['detail']}")
             else:
                 print(f"  {err(label)}  — {r['detail']}")
@@ -407,6 +459,12 @@ def _run_human(no_live: bool) -> int:
 
 def _run_json(no_live: bool) -> int:
     """Machine-readable JSON output for the API endpoint."""
+    output = _json_output(no_live)
+    print(json.dumps(output))
+    return 1 if output["total_errors"] > 0 else 0
+
+
+def _json_output(no_live: bool) -> dict:
     imp_ok, imp_err, imp_skip, imp_errors = check_imports()
     cfg_ok, cfg_err, cfg_errors = check_configs()
 
@@ -436,11 +494,11 @@ def _run_json(no_live: bool) -> int:
             "passed": svc_ok,
             "failed": svc_err,
             "skipped": no_live,
+            "stopped": sum(1 for r in svc_results if r.get("stopped")),
             "results": svc_results,
         },
     }
-    print(json.dumps(output))
-    return 1 if total_errors > 0 else 0
+    return output
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────

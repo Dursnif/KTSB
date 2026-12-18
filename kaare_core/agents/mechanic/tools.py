@@ -31,6 +31,7 @@ import httpx
 
 from adapters.llm_adapter import _current_rid
 from adapters.web_search_adapter import web_search
+from kaare_core import access
 from kaare_core.agents.mechanic import shell_guard
 from kaare_core.aio_files import append_text
 from kaare_core.argus_query import build_argus_filter
@@ -45,6 +46,7 @@ from kaare_core.config import pool_call_options as _pool_opts
 from kaare_core.model_enforcement import CALL_RAN, CALL_REFUSED, ModelEnforcer
 from kaare_core.model_lock import LockTimeout, lock_agent_pool, pool_order, role_url
 from kaare_core.ollama_tool_rescue import post_chat
+from kaare_core.paths import ktsb_root
 from kaare_core.think_strip import strip_think_block
 from kaare_core.tools import query_scrub
 from kaare_core.tools.i18n import get_lang, t
@@ -88,8 +90,8 @@ MAX_TOKENS = _llm("mechanic")["options"]["num_predict"]
 _MSG_WINDOW = 10  # keep last N tool messages verbatim; mask older ones
 _ROUND_RETRIES = 1  # extra attempts for one round after an HTTP 5xx (e.g. Ollama failing to parse malformed tool-call XML)
 
-MEMORY_PATH = Path("/kaare/state/mechanic_memory.md")
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+MEMORY_PATH = ktsb_root() / "state/mechanic_memory.md"
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 
 
 def _fmt_ts_local(ts_raw: str) -> str:
@@ -430,6 +432,10 @@ async def execute_tool(name: str, arguments: dict, lang: str | None = None) -> s
     lang = lang or get_lang("global")
     if isinstance(arguments, dict) and "action" in arguments:
         arguments = {**arguments, "action": normalize_action(name, arguments["action"])}
+    decision = access.decide(name, arguments, lang=lang)  # the one gate (P120-u01), as for Kåre's tools
+    if not decision:
+        return decision.text
+    access.observe(name)  # a web result raises the turn's origin (raised before it lands: never later than needed)
     try:
         if name == "utforsk":
             action = arguments.get("action", "")
@@ -465,7 +471,7 @@ async def execute_tool(name: str, arguments: dict, lang: str | None = None) -> s
                 query = query_scrub.outgoing_query(query, rid=_rid)
                 if not query:
                     return t("mech_empty_search", lang)
-            sys.path.insert(0, "/kaare")
+            sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
             return await web_search(query)
 
@@ -533,11 +539,20 @@ async def execute_tool(name: str, arguments: dict, lang: str | None = None) -> s
             node_cfg = _ssh_nodes.get(node, {}) if node != "local" else {}
             # Default is read-only. The one exception: a sudo command the user added for this
             # node on the Tools page — a deliberate opt-in — still without chaining/redirection.
-            user_sudo = tuple(c.strip() for c in node_cfg.get("sudo_commands", []) if c.strip())
+            # The node's sudo switch is the lock for that list: off (or anything but a real true)
+            # = no sudo on this node, whatever the list still holds (DT05-s02).
+            sudo_on = node_cfg.get("sudo_enabled") is True
+            user_sudo = (
+                tuple(c.strip() for c in node_cfg.get("sudo_commands", []) if c.strip())
+                if sudo_on
+                else ()
+            )
+            # A WHOLE listed command, whitespace-normalised — never a prefix: «sudo apt update» on the
+            # list must not let «sudo apt update -o …Pre-Invoke…=<cmd>» through (DT05-s02).
+            listed = {" ".join(c.split()) for c in user_sudo}
+            exact = " ".join(kommando.split()) in listed
             opted_in = (
-                kommando.startswith("sudo ")
-                and any(kommando.startswith(s) for s in user_sudo)
-                and not shell_guard.has_shell_meta(kommando)
+                kommando.startswith("sudo ") and exact and not shell_guard.has_shell_meta(kommando)
             )
             reason = None if opted_in else shell_guard.readonly_violation(kommando)
             if reason:
@@ -568,11 +583,7 @@ async def execute_tool(name: str, arguments: dict, lang: str | None = None) -> s
                 return t(
                     "mech_shell_unknown_node", lang, node=node, nodes=", ".join(_ssh_nodes) or "—"
                 )
-            if (
-                kommando.startswith("sudo ")
-                and not opted_in
-                and not any(kommando.startswith(s) for s in user_sudo)
-            ):
+            if kommando.startswith("sudo ") and not opted_in and not exact:
                 return t(
                     "mech_shell_sudo_not_allowed",
                     lang,

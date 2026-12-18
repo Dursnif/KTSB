@@ -1,0 +1,29 @@
+KTSB v1.12.0 — December: one way in, security and fixes
+
+Before you update
+- Tested with fresh installs on Windows 11 and Linux, and an update from v1.11.1 on Windows: users and settings kept. The update button worked too.
+- A save point is made first; a failed update rolls back by itself. Do not move or copy the KTSB folder first, and do not use the button with two KTSB installs on one machine.
+- After you press Update, v1.11.1 can show nothing for up to a minute. Wait, and do not press again.
+- Your settings are kept; new settings get their default. An unedited Standard personality text gets the new version.
+- Every request, timer and voice reply passes one access check. An unrecognised voice on an outdoor or unknown speaker node can no longer control devices; indoors works as before.
+- No public PIN: first login uses a one-time code from setup (also in docker compose logs kaare-api), also where admin never changed the old default PIN.
+- Docker Desktop (Windows/Mac) hides where connections come from; updated installs keep treating them as at home. Choose under Settings → General → At home or not?
+- After a web search or other outside text, Kåre asks before he controls anything. Answer «yes» in a new message.
+- Ordinary logs share one size limit (2 GB by default, Settings → Logs/Storage); the oldest lines are removed at night.
+- Mechanic's sudo needs the node's switch on and an exact listed command.
+- Logging out ends that login for good. Picture links no longer carry the login.
+- The voice bridge follows the API's cors_origins list. /api/memory/recent and /api/memory/search are removed.
+
+Fixed in v1.12.0
+- Saving another person's profile no longer loses their encrypted private part.
+- The update page shows progress at once, also after a reload.
+- A Home Assistant address set in the GUI works at once. A vLLM address ending in «/v1» works.
+- Kåre answers in your message's language when code is sure of it.
+- Until KTSB has read who opted out of «Frigate may track me», every name counts as opted out.
+- A name Frigate claims for a face or plate is no longer written to the raw camera log.
+- Phone notifications are now really sent to Home Assistant.
+- AirPlay credentials are no longer sent to the browser; the bundled search engine gets its own secret.
+
+Not tested yet: a notification all the way to a phone, the reload message, honest «restarted», chat opening at the newest message, macOS, Linux behind its own HTTPS address. Images are x86-64 only.
+
+Full list of changes: github.com/Dursnif/KTSB/releases

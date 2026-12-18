@@ -3,7 +3,8 @@
 - the chat question carries the event's stored snapshot (the pipe's store, `frigate_store.SNAPSHOT_DIR`) as a chat image
   through the existing chat image path (`/api/image/<id>`, the user's own image folder) — no model call, no description;
 - access exactly as J24's `may_see_snapshot` (the person the question is about; never an opted-out person's event);
-- no picture stored → the question as today plus «(ingen bilde lagret)»;
+- no picture stored → not asked while snapshots are kept (DT05-s02, owner 2026-12-11); with snapshots_max_mb 0 (keep
+  none, a GUI choice) the question as before plus «(ingen bilde lagret)»;
 - Kåre's note on the next turn holds the question text only, never the image link.
 Tmp files only (reuses the J11 fixture)."""
 
@@ -52,7 +53,13 @@ def test_the_question_shows_the_events_picture(env, saved):
     assert "/api/image/" not in cq.pending_note("user_a", "nb")  # Kåre's note: the question only
 
 
-def test_no_picture_stored_says_so(env, saved):
+def test_no_picture_stored_is_not_asked(env, saved):
+    line = cq.offer("user_a", "gui", "hei", [], "nb", now=NOW) or ""
+    assert "var det deg" not in line and saved == []
+
+
+def test_no_picture_with_keep_none_says_so(env, saved, monkeypatch):
+    monkeypatch.setattr(domain_store, "snapshots_max_mb", lambda: 0, raising=False)  # keep none: nothing filtered
     line = cq.offer("user_a", "gui", "hei", [], "nb", now=NOW)
     assert "var det deg" in line and "(ingen bilde lagret)" in line and "/api/image/" not in line
     assert saved == []

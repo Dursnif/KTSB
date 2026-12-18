@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 import kaare_core.users.auth as auth
 from kaare_core.routers import router_users
-from kaare_core.users import frigate_consent, store
+from kaare_core.users import frigate_consent, ktsb_file, profile_manager, store, user_knowledge
 
 
 @pytest.fixture
@@ -18,6 +18,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "touch_last_seen", lambda _u: None)
     monkeypatch.setattr(router_users, "_audit", lambda *a, **k: None)
     monkeypatch.setattr(store, "DB_PATH", tmp_path / "users.db")
+    for mod in (ktsb_file, profile_manager, user_knowledge):  # a user's folder is made when the profile is saved
+        monkeypatch.setattr(mod, "USERS_DIR", tmp_path / "users")
     store.init_db()
     for name, role in [
         ("boss", "admin"),

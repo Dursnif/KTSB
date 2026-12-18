@@ -19,9 +19,10 @@ from pathlib import Path
 from kaare_core import receipts
 from kaare_core.config import get_settings as _get_settings
 from kaare_core.config import today_local
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.i18n import t
 
-_LISTER_DIR = Path("/kaare/state/lister")
+_LISTER_DIR = ktsb_root() / "state/lister"
 _SHOPPING_PATH = _LISTER_DIR / "handleliste.json"
 _KARE_PATH = _LISTER_DIR / "kare_huske.json"
 

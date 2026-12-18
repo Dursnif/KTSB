@@ -22,10 +22,11 @@ from pathlib import Path
 from kaare_core import session_keys, weights
 from kaare_core.config import now_local
 from kaare_core.crypto import decrypt_dict, encrypt_dict
+from kaare_core.paths import ktsb_root
 
 log = logging.getLogger(__name__)
 
-USERS_DIR = Path("/kaare/state/users")
+USERS_DIR = ktsb_root() / "state/users"
 FILE_NAME = "ktsb_file.enc"
 STATUS_GUESS = "guess"
 STATUS_REJECTED = "rejected"  # the person said it is wrong — kept, never shown as a fact

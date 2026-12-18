@@ -89,6 +89,7 @@ def test_preflight_refuses_an_rc_while_the_setting_is_off(gh):
 
 
 def test_the_update_command_accepts_an_rc_tag(upd, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(upd, "install_problem", lambda: "")  # DT05: update now checks the install first
     started = []
     monkeypatch.setattr(upd, "_start_job", lambda fn, *a: started.append(a) or True)
     assert upd.handle({"cmd": "update", "token": "test-service-token", "version": "v1.11.1-rc1"})["ok"]

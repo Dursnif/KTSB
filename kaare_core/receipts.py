@@ -25,6 +25,7 @@ from datetime import datetime
 
 from kaare_core import log_buffer
 from kaare_core.config import get_local_tz
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.i18n import t
 
 _WHO: ContextVar[str | None] = ContextVar("receipt_who", default=None)  # set per tool call by the executor
@@ -99,7 +100,7 @@ def fragment_ref(prefix: str, fragment: str, count: int) -> str:
 
 # ── background saves (no chat): one line per batch in logs/receipts.log under the job's rid ──────────────────────────
 
-RECEIPTS_LOG = "/kaare/logs/receipts.log"
+RECEIPTS_LOG = f"{ktsb_root()}/logs/receipts.log"
 BACKGROUND_ON = True  # one receipt line per background batch
 _REFS_MAX = 50
 

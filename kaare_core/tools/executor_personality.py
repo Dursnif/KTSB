@@ -1,24 +1,24 @@
 import asyncio
-from pathlib import Path
 
 from adapters.llm_adapter import reload_config
 from kaare_core import receipts
 from kaare_core.config import today_local
 from kaare_core.memory import knowledge_store as ks
 from kaare_core.memory.long_term import USER_GLOBAL, get_ltm
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.i18n import get_lang, t
 from kaare_core.users.contributors import contributor_allowed
 from kaare_core.users.profile_manager import (
     add_observation,
-    delete_observation_fragment,
-    edit_observation_fragment,
+    delete_observation_lines,
+    edit_observation_lines,
     get_recent_observations,
     read_profile_yaml_as_text,
     update_household_visible,
     update_nested_profile_field,
 )
 
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 _PERSONALITY_DOMAIN = "personality"
 
 PERSONALITY_TOOLS = {
@@ -42,7 +42,7 @@ PERSONALITY_TOOLS = {
 
 def _load_personality_core() -> str:
     try:
-        return Path("/kaare/configs/personality_core.md").read_text(encoding="utf-8").strip()
+        return (ktsb_root() / "configs/personality_core.md").read_text(encoding="utf-8").strip()
     except Exception:
         return ""
 
@@ -128,9 +128,9 @@ def _update_user_profile(observation: str, user_id: str, lang: str = "nb", recei
     if not user_id or user_id == "global":
         return t("pers_no_user_observation", lang)
     try:
-        add_observation(user_id, observation.strip())
-        return t("pers_noted", lang) + receipts.suffix(
-            "observation", ref=f"profile_obs:{user_id}:{today_local()}", what=observation.strip(),
+        obs_id = add_observation(user_id, observation.strip())
+        return t("pers_noted", lang) + receipts.suffix(  # the ref names this one save (BUG-log 2026-12-07)
+            "observation", ref=f"profile_obs:{user_id}:{obs_id}", what=observation.strip(),
             where=t("rcpt_profile_obs_where", lang, user=user_id), who=receipt_who, lang=lang)
     except Exception as e:
         return t("pers_profile_write_error", lang, error=e)
@@ -181,11 +181,11 @@ def _delete_from_user_profile(fragment: str, user_id: str, lang: str = "nb") -> 
     if not user_id or user_id == "global":
         return t("pers_no_user", lang)
     try:
-        found, count = delete_observation_fragment(user_id, fragment)
-        if not found:
+        removed = delete_observation_lines(user_id, fragment)
+        if not removed:
             return t("pers_fragment_not_found", lang, fragment=fragment)
-        return t("pers_lines_deleted", lang, count=count) + receipts.change(
-            "observation_removed", ref=receipts.fragment_ref(f"profile_obs:{user_id}", fragment, count), action="deleted",
+        return t("pers_lines_deleted", lang, count=len(removed)) + receipts.change(
+            "observation_removed", ref=f"profile_obs:{user_id}:{','.join(removed)}", action="deleted",
             where=t("rcpt_profile_obs_where", lang, user=user_id), lang=lang)
     except Exception as e:
         return t("pers_profile_delete_error", lang, error=e)
@@ -197,11 +197,11 @@ def _edit_user_profile(fragment: str, new_text: str, user_id: str, lang: str = "
     if not user_id or user_id == "global":
         return t("pers_no_user", lang)
     try:
-        found, count = edit_observation_fragment(user_id, fragment, new_text)
-        if not found:
+        changed = edit_observation_lines(user_id, fragment, new_text)
+        if not changed:
             return t("pers_fragment_not_found", lang, fragment=fragment)
-        return t("pers_lines_updated", lang, count=count) + receipts.change(
-            "observation", ref=receipts.fragment_ref(f"profile_obs:{user_id}", fragment, count), action="edited",
+        return t("pers_lines_updated", lang, count=len(changed)) + receipts.change(
+            "observation", ref=f"profile_obs:{user_id}:{','.join(changed)}", action="edited",
             where=t("rcpt_profile_obs_where", lang, user=user_id), lang=lang)
     except Exception as e:
         return t("pers_profile_edit_error", lang, error=e)

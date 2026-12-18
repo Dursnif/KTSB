@@ -117,7 +117,9 @@ def test_policies_in_the_catalog():
     assert cat["foreign_script"]["on_empty"] == ON_EMPTY_KEEP_ORIGINAL
     assert cat["action_claim"]["on_empty"] == ON_EMPTY_KEEP_ORIGINAL  # Phase 4: side clause, good reply
     assert cat["visual_claim_no_image"]["on_empty"] == ON_EMPTY_KEEP_ORIGINAL  # R140: a side clause, like action_claim
-    keep_original = ("tool_promise", "foreign_script", "action_claim", "visual_claim_no_image")
+    # P142 honesty (b), 2026-12-11: unsourced_fact keeps the original like visual_claim_no_image (shadow; a side claim)
+    assert cat["unsourced_fact"]["on_empty"] == ON_EMPTY_KEEP_ORIGINAL
+    keep_original = ("tool_promise", "foreign_script", "action_claim", "visual_claim_no_image", "unsourced_fact")
     for name, d in cat.items():
         assert all(p["default_mode"] in MODES for p in d["profiles"])
         if d["kind"] == "reply" and name not in keep_original:

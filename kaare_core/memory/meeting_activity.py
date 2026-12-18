@@ -21,15 +21,16 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 
 log = logging.getLogger(__name__)
 
-INTERACTIONS_DB = Path("/kaare/state/memory/interactions.db")
-REFLECTIONS_BASE = Path("/kaare/state/memory/reflections")
-COMMENTS_BASE = Path("/kaare/state/meeting_comments")
-USER_TOPICS_BASE = Path("/kaare/state/meeting_topics_user")
-ADMIN_TOPICS_FILE = Path("/kaare/state/meeting_topics.json")
+INTERACTIONS_DB = ktsb_root() / "state/memory/interactions.db"
+REFLECTIONS_BASE = ktsb_root() / "state/memory/reflections"
+COMMENTS_BASE = ktsb_root() / "state/meeting_comments"
+USER_TOPICS_BASE = ktsb_root() / "state/meeting_topics_user"
+ADMIN_TOPICS_FILE = ktsb_root() / "state/meeting_topics.json"
 _COUNTED_OUTCOMES = ("success", "llm_fallback")  # the same rows as the portrait step (kaare_miss_kare_nightjob)
 
 

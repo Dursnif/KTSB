@@ -19,6 +19,7 @@ configs/kare_ha_bridgealiases.yaml.txt
 configs/prism/
 docs/*.md
 !docs/testing.md
+!docs/capabilities.md
 docs/claude/
 .env
 

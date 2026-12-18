@@ -111,11 +111,11 @@
           },
           "lat": {
             "label": "Breitengrad",
-            "hint": "GPS-Breitengrad (z.B. 62.21652)"
+            "hint": "GPS-Breitengrad (z.B. 48.86)"
           },
           "lon": {
             "label": "Längengrad",
-            "hint": "GPS-Längengrad (z.B. 5.64304)"
+            "hint": "GPS-Längengrad (z.B. 2.29)"
           },
           "timezone": {
             "label": "Zeitzone",
@@ -147,6 +147,14 @@
         "trusted_proxies_hint": "Nur diese dürfen die Adresse des Clients angeben (X-Forwarded-For). IP, Subnetz oder Hostname, durch Kommas getrennt. Standard: caddy, 127.0.0.1, ::1. Trage hier deinen eigenen Reverse-Proxy ein.",
         "api_docs_label": "API-Dokumentation",
         "api_docs_hint": "Öffnet /docs, /redoc und /openapi.json. Standardmäßig aus — die Übersicht aller Endpunkte hilft einem Angreifer."
+      },
+      "network_unseen": {
+        "title": "Zu Hause oder nicht?",
+        "description": "KTSB kann auf diesem Rechner nicht sehen, woher Verbindungen kommen. Das ist unter Windows und Mac häufig, wo alles über Docker hereinkommt.",
+        "label": "Behandeln als",
+        "hint": "«Nicht zu Hause» ist am sichersten: Alle melden sich mit ihrer eigenen PIN an, und Benutzer, die KTSB nur zu Hause nutzen dürfen, kommen nicht hinein. «Zu Hause» ist am einfachsten, aber dann wird auch jemand, der von außen kommt (zum Beispiel über einen im Router geöffneten Port), so behandelt, als wäre er zu Hause.",
+        "not_home": "Nicht zu Hause (empfohlen)",
+        "home": "Zu Hause"
       },
       "logs": {
         "title": "Protokolle und Daten",
@@ -306,6 +314,7 @@
       "provider_hint": "Art des LLM-Dienstes",
       "base_url_hint_ollama": "Lokale Ollama-URL (z.B. http://127.0.0.1:11441)",
       "base_url_hint_api": "API-Endpunkt (z.B. https://integrate.api.nvidia.com/v1)",
+      "base_url_hint_vllm": "vLLM-Adresse ohne /v1 (z.B. http://127.0.0.1:8000)",
       "api_key_label": "API-Schlüssel",
       "api_key_set_hint": "Gesetzt ({{masked}}) — neu eingeben zum Aktualisieren",
       "api_key_unset_hint": "Nicht gesetzt — für diesen Anbieter erforderlich",
@@ -1131,6 +1140,10 @@
             "label": "Behauptete Aktion ohne Aufruf",
             "desc": "Kåre sagt, er habe ein Licht eingeschaltet, einen Timer gestellt, Mechanic gefragt, etwas als erledigt markiert usw., aber keine solche Aktion mit dem Werkzeug lief."
           },
+          "unsourced_fact": {
+            "label": "Fakten ohne Quelle",
+            "desc": "Die Antwort nennt eine Jahreszahl, eine Zahl oder einen Namen als Tatsache, in einer Runde ohne Quelle (die «keine Quelle»-Antwort der Bibliothek zählt nicht), und ohne zu sagen, wie sicher sie ist oder dass sie veraltet sein kann. Schatten: zählt Treffer, ändert nichts, speichert nie den Antworttext."
+          },
           "visual_claim_no_image": {
             "label": "Sieht ohne Bild",
             "desc": "Die Antwort sagt, Kåre sehe etwas, während der Code weiß, dass in dieser Runde kein Bild ankam (weder das des Nutzers noch eines aus einem Bildwerkzeug). Schatten: zählt Treffer, ändert nichts, speichert nie den Antworttext."
@@ -1300,10 +1313,10 @@
       "builtin_warning": "Lädt beim ersten Start ca. 10 GB herunter.",
       "builtin_note_title": "Stellen Sie sicher, dass COMPOSE_PROFILES \"ollama\" enthält",
       "builtin_note_body": "Die Standard-.env.example hat dies konfiguriert. Führen Sie setup.sh aus, um die Einrichtung zu bestätigen, dann docker compose up -d.",
-      "external_label": "Externer LLM-Server",
-      "external_hint": "Sie haben Ollama, vLLM oder eine Cloud-API anderswo laufen.",
-      "external_url_label": "LLM-Server-URL",
-      "external_url_hint": "Kompatibel mit Ollama und OpenAI-API (vLLM, LM Studio usw.)",
+      "external_label": "Ollama auf einem anderen Rechner",
+      "external_hint": "Sie betreiben Ollama an anderer Stelle. vLLM oder eine Cloud-API stellen Sie danach pro Rolle unter Einstellungen → LLM / Modelle ein.",
+      "external_url_label": "Adresse des Ollama-Servers",
+      "external_url_hint": "Z. B. http://192.168.1.20:11434 — dieser Schritt setzt nur die Ollama-Rollen.",
       "save_continue": "Speichern und weiter",
       "skip": "Überspringen",
       "error_save": "LLM-Quelle konnte nicht gespeichert werden."
@@ -1332,7 +1345,8 @@
       "services": "Dienste",
       "skipped": "übersprungen",
       "failed": "fehlgeschlagen",
-      "ok_short": "ok"
+      "ok_short": "ok",
+      "stopped_on_purpose": "absichtlich gestoppt"
     },
     "test_run": {
       "title": "Testlauf",
@@ -1350,6 +1364,7 @@
       "loading": "Dienstliste wird geladen…",
       "restarting": "Startet…",
       "restarted": "Neugestartet ✓",
+      "not_ready": "Gestartet, antwortet aber noch nicht",
       "restart": "Neustart",
       "error": "Fehler",
       "not_created": "Nicht gestartet (außerhalb des gewählten Distributionsprofils)",
@@ -1538,6 +1553,7 @@
       "running": "Aktualisiere auf {{version}} …",
       "restarting": "KTSB startet neu — diese Seite verbindet sich von selbst wieder.",
       "done": "Auf {{version}} aktualisiert.",
+      "updated_on": "Aktualisiert auf {{version}} {{date}}.",
       "reload": "Seite neu laden",
       "rolled_back": "Die Aktualisierung ist fehlgeschlagen, KTSB wurde auf {{version}} zurückgesetzt.",
       "failed": "Die Aktualisierung wurde nicht durchgeführt. Nichts wurde geändert.",
@@ -1551,12 +1567,14 @@
       "err_busy": "Eine Aktualisierung läuft bereits.",
       "err_no_home": "Dieser Installationsordner ist nicht für Aktualisierungen über die GUI eingerichtet. Führen Sie einmal setup.sh (Linux/macOS) oder setup.ps1 (Windows) im Installationsordner aus, dann «docker compose up -d».",
       "err_no_compose": "Der Aktualisierungsdienst findet den Installationsordner nicht. Führen Sie setup.sh / setup.ps1 erneut aus, dann «docker compose up -d».",
+      "err_moved_install": "Dieser KTSB-Ordner wurde verschoben oder kopiert, und der Aktualisierungsdienst zeigt noch auf den alten Ordner. Führen Sie setup.sh / setup.ps1 einmal in diesem Ordner aus, dann «docker compose up -d».",
       "err_no_docker_socket": "Der Aktualisierungsdienst hat keinen Zugriff auf Docker.",
       "err_save_point_failed": "Der Sicherungspunkt vor der Aktualisierung konnte nicht gespeichert werden. Nichts wurde geändert.",
       "err_updater_unreachable": "Der Aktualisierungsdienst antwortet nicht.",
       "err_nothing_to_roll_back_to": "Es gibt keine vorherige Version, zu der zurückgekehrt werden kann.",
       "err_generic": "Etwas ist schiefgelaufen.",
       "phase": {
+        "save_point": "Erstelle einen Sicherungspunkt (kann eine Minute dauern)",
         "preflight": "Prüfe, ob die Aktualisierung laufen kann",
         "download": "Lade das Installationspaket herunter",
         "verify_bundle": "Prüfe Signatur und Prüfsumme",
@@ -1617,9 +1635,16 @@
       "admin": "Admin",
       "household": "Haushalt",
       "stranger": "Fremder"
+    },
+    "net_unseen": {
+      "title": "KTSB kann auf diesem Rechner nicht sehen, woher Verbindungen kommen",
+      "body": "Alle werden jetzt wie zu Hause behandelt, wie vor dem Update. Wählen Sie, ob es so bleiben soll.",
+      "choose": "Hier wählen",
+      "close": "Schließen"
     }
   },
   "login": {
+    "first_login_hint": "Zum ersten Mal hier? Melden Sie sich als «admin» mit dem Einmalcode an, den die Einrichtung angezeigt hat. Sie finden ihn auch im Fenster/Terminal, in dem Sie KTSB gestartet haben (oder mit `docker compose logs kaare-api`), und in der Datei state/users/first_login_code. Danach wählen Sie Ihre eigene PIN.",
     "title": "Kåre",
     "subtitle": "Anmelden um fortzufahren",
     "reauth_subtitle": "Dienst wurde neugestartet. PIN eingeben, um den Verlauf wiederherzustellen.",
@@ -3259,7 +3284,7 @@
       "title": "SSH-Knoten",
       "body": "SSH-Knoten sind Netzwerkgeräte, auf denen Kåre Befehle ausführen kann. Hier konfigurieren, via «ssh_kommando»-Werkzeug im Chat verwenden.",
       "item_1": "Knotentyp: Linux/Standard SSH (Port 22, optionaler Nutzer) oder HA OS (Port 2222, root, nur ha-Befehle erlaubt).",
-      "item_2": "Sudo erlauben — Pro Knoten aktivieren und genau festlegen, welche sudo-Befehle erlaubt sind. Nur aufgeführte Befehle werden akzeptiert. Ohne eigene sudo-Befehle kann Mechanic nur lesen; ein hier eingetragener sudo-Befehl darf laufen, auch wenn er etwas ändert (aber nie verkettet mit ; && $( >).",
+      "item_2": "Sudo erlauben — Pro Knoten einschalten und genau festlegen, welche sudo-Befehle erlaubt sind. Nur vollständige, aufgeführte Befehle werden akzeptiert – keine zusätzlichen Argumente. Ist der Schalter AUS, läuft kein sudo auf dem Knoten, auch wenn die Liste Befehle enthält. Ohne eigene sudo-Befehle kann Mechanic nur lesen; ein hier eingetragener sudo-Befehl darf laufen, auch wenn er etwas ändert (aber nie verkettet mit ; && $( >).",
       "item_3": "Verbindung testen — Schaltfläche klicken, um die SSH-Verbindung direkt im GUI zu verifizieren."
     },
     "verktoy_timer": {

@@ -17,6 +17,9 @@ from kaare_core import model_enforcement as me
 from kaare_core.frigate_user import conclude, frames, route
 from kaare_core.frigate_user import store as fstore
 
+# The household this test describes has Frigate's heavy modules (m4–m6) on; the shipped template has them off.
+pytestmark = pytest.mark.frigate_household
+
 SCENE = {"persons": 0, "people": [], "animals": [], "vehicles": "unclear", "at_door": "unclear"}
 
 

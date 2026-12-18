@@ -18,10 +18,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from kaare_core.memory import knowledge_store as ks
+from kaare_core.paths import ktsb_root
 
 logger = logging.getLogger(__name__)
 
-_STATE = Path("/kaare/state")
+_STATE = ktsb_root() / "state"
 _MARKER = _STATE / "memory" / "knowledge_import_done.json"
 _SOURCE = "migration"
 _DATED = re.compile(r"^\[?(\d{4}-\d{2}-\d{2})\]?")

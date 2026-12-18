@@ -21,6 +21,7 @@ import yaml
 
 from kaare_core import log_buffer
 from kaare_core.config import get_vllm_gpu_ids
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import rawlog
 from kaare_core.tools.i18n import t
 
@@ -35,8 +36,8 @@ _SENSITIVE_NAMES = {
     "nvidia",
 }
 
-_TOOL_CALLS_LOG = Path("/kaare/logs/tool_calls.log")
-LOG_DIR = Path("/kaare/logs")  # read per call (tests point it at tmp_path)
+_TOOL_CALLS_LOG = ktsb_root() / "logs/tool_calls.log"
+LOG_DIR = ktsb_root() / "logs"  # read per call (tests point it at tmp_path)
 _STREAM_FILES = {"ha_events.log": "ha_events", "frigate_mqtt.log": "frigate_mqtt"}  # P150: raw streams (rawlog)
 
 
@@ -63,7 +64,7 @@ def log_tool_call(
         pass
 
 
-_KAARE_ROOT = Path("/kaare").resolve()
+_KAARE_ROOT = ktsb_root().resolve()
 
 
 def _validate_path(path: str, allowed_root: Path = _KAARE_ROOT) -> Path | None:
@@ -81,7 +82,7 @@ def read_file(
 ) -> str:
     path = (arguments.get("path") or arguments.get("sti") or "").strip()
     resolved = _validate_path(path)
-    if not path.startswith("/kaare/") or resolved is None:
+    if not path.startswith(f"{ktsb_root()}/") or resolved is None:
         return t("sys_invalid_path", lang)
     if any(s in resolved.name.lower() for s in _SENSITIVE_NAMES):
         return t("sys_sensitive_file", lang)
@@ -103,8 +104,8 @@ def read_file(
 
 def list_files(arguments: dict, lang: str = "nb") -> str:
     directory = (
-        arguments.get("directory") or arguments.get("mappe") or "/kaare/kaare_core"
-    ).strip() or "/kaare/kaare_core"
+        arguments.get("directory") or arguments.get("mappe") or f"{ktsb_root()}/kaare_core"
+    ).strip() or f"{ktsb_root()}/kaare_core"
     recursive = bool(arguments.get("recursive", arguments.get("rekursiv", False)))
     p = _validate_path(directory)
     if p is None:
@@ -128,10 +129,10 @@ def list_files(arguments: dict, lang: str = "nb") -> str:
 def search_code(arguments: dict, lang: str = "nb") -> str:
     pattern = (arguments.get("pattern") or arguments.get("mønster") or "").strip()
     directory = (
-        arguments.get("directory") or arguments.get("mappe") or "/kaare"
-    ).strip() or "/kaare"
-    if not directory.startswith("/kaare"):
-        directory = "/kaare"
+        arguments.get("directory") or arguments.get("mappe") or str(ktsb_root())
+    ).strip() or str(ktsb_root())
+    if not directory.startswith(str(ktsb_root())):
+        directory = str(ktsb_root())
     if not pattern:
         return "[Empty search]"
     result = _sp.run(
@@ -289,7 +290,7 @@ def read_log(arguments: dict, lang: str = "nb") -> str:
         result = _sp.run(grep_args, capture_output=True, text=True, timeout=15)
         out = result.stdout.strip()
         if not out:
-            return t("sys_no_grep_results", lang, pattern=pattern, path=log_file or "/kaare/logs/")
+            return t("sys_no_grep_results", lang, pattern=pattern, path=log_file or f"{ktsb_root()}/logs/")
         out = _annotate_grep_hits(out, single_file=(log_dir / log_file) if log_file else None)
         return _lang_note + out[:4000]
 
@@ -493,13 +494,13 @@ def check_resources(arguments: dict, lang: str = "nb") -> str:
     except (OSError, KeyError, ValueError, IndexError):
         pass
     try:
-        du = shutil.disk_usage("/kaare")
+        du = shutil.disk_usage(str(ktsb_root()))
         gib = 1073741824
         parts.append(
             t(
                 "sys_res_disk",
                 lang,
-                path="/kaare",
+                path=str(ktsb_root()),
                 used=f"{du.used / gib:.1f}",
                 total=f"{du.total / gib:.1f}",
                 free=f"{du.free / gib:.1f}",
@@ -555,7 +556,7 @@ def check_resources(arguments: dict, lang: str = "nb") -> str:
     return "\n".join(parts)
 
 
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 
 
 def _git_repo_path() -> Path:
@@ -565,9 +566,9 @@ def _git_repo_path() -> Path:
     2026-08-29); his settings.yaml overrides this to point at the separate release repo."""
     try:
         cfg = yaml.safe_load(_SETTINGS_PATH.read_text())
-        path = (cfg or {}).get("git_repo_path") or "/kaare"
+        path = (cfg or {}).get("git_repo_path") or str(ktsb_root())
     except Exception:
-        path = "/kaare"
+        path = str(ktsb_root())
     return Path(path)
 
 

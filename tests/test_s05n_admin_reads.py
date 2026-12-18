@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 import kaare_core.users.auth as auth
 from kaare_core.routers import router_media, router_settings, router_system, router_users
 
-ROOT = Path("/kaare")
+ROOT = Path(__file__).resolve().parents[1]  # the code under test (a tree or the house), never a fixed /kaare
 ROUTE_FILES = [*sorted((ROOT / "kaare_core" / "routers").glob("*.py")), ROOT / "kaare_api.py"]
 ADMIN_DEPS = {"require_admin", "_require_admin"}
 
@@ -40,6 +40,7 @@ ALLOWED = {
     ("kaare_api.py", "/redoc"): "off unless switched on in the GUI (R6 L1)",
     # the caller's own data
     ("router_users.py", "/api/auth/me"): "own account",
+    ("router_users.py", "/api/auth/first_login"): "public one bit: first admin must still choose a PIN (P120-u01 E7)",
     ("router_users.py", "/api/ping"): "own presence",
     ("kaare_api.py", "/api/chat_history"): "own chat",
     ("kaare_api.py", "/api/pending_notifications"): "own notifications",

@@ -1,6 +1,5 @@
 """P119 Phase 1 — B1 (read_meeting text in the active language) and B2 (fresh detectors)."""
 
-from pathlib import Path
 
 import pytest
 
@@ -11,13 +10,10 @@ from kaare_core.tools.i18n import t
 
 @pytest.fixture
 def fake_state(tmp_path, monkeypatch):
-    """Redirect the module's hardcoded /kaare/state/memory paths to a temp dir."""
-    monkeypatch.setattr(
-        executor_memory,
-        "Path",
-        lambda p: Path(str(p).replace("/kaare/state/memory", str(tmp_path))),
-    )
-    (tmp_path / "dev_meetings").mkdir()
+    """Another KTSB root (KTSB_HOME): the module finds its meeting files there."""
+    monkeypatch.setenv("KTSB_HOME", str(tmp_path / "home"))
+    tmp_path = tmp_path / "home" / "state" / "memory"
+    (tmp_path / "dev_meetings").mkdir(parents=True)
     (tmp_path / "reflections").mkdir()
     # J22: the reflection paths are module constants now (built at import) — redirect them too, never the live folder
     monkeypatch.setattr(executor_memory, "REFLECTIONS_DIR", tmp_path / "reflections")

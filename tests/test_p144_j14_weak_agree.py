@@ -92,3 +92,10 @@ def test_ep266_like_events_ask_the_named_people(env):
             person_kind="household", claim_status="unverified", check=chk))
     assert sorted(q["event_id"] for q in questions.candidates("user_n")) == ["d", "s"]
     assert [q["event_id"] for q in questions.candidates("user_p")] == ["s"]
+
+
+@pytest.fixture(autouse=True)
+def _events_have_pictures(monkeypatch):
+    """DT05-s02: a question is offered only with a kept picture. These tests are about other rules, so their events
+    count as pictured (the picture filter itself: tests/test_dt05_s02_no_picture.py)."""
+    monkeypatch.setattr(questions.frigate_store, "has_snapshot", lambda _event_id: True)

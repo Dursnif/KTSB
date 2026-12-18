@@ -12,6 +12,7 @@ Never touches live state (tmp DBs, fake Frigate, fake LLM).
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -48,6 +49,9 @@ def env(tmp_path, monkeypatch):
     frigate_consent.invalidate()
     monkeypatch.setattr(route, "get_local_tz", lambda: UTC)
     monkeypatch.setattr(frigate_ltm, "get_local_tz", lambda: UTC)
+    # N54 C3: the episodes are dated around T0 (2026-10-25); the STM refresh after a re-analysis rebuilds only the last
+    # 30 days from the clock, so from 2026-11-24 the line fell outside the window and the test went red by date alone
+    monkeypatch.setattr(stm, "time", SimpleNamespace(time=lambda: T0 + 2000))
     state = {"calls": [], "snaps": [], "down": False, "answer": GOOD}
 
     async def fake_llm(role, prompt, images=None, rid=""):

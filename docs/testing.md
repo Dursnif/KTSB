@@ -9,8 +9,9 @@ important — what was not run. Nothing here is a promise about your machine.
 ## Where it runs every day
 
 The developer's own house, on Linux with two NVIDIA GPUs and a 27B main agent. That install runs directly on the
-machine (systemd), **not in Docker**. Every feature runs there first, with real users, a real Home Assistant, a real
-Frigate and real screens and speakers.
+machine (systemd), **not in Docker**. Features run there before a release, with real users, a real Home Assistant, a
+real Frigate and real screens and speakers. What only exists in a Docker install or a first-time setup cannot run there; it is
+tested in clean Docker installs instead, and the log below says so.
 
 ## The release test machine
 
@@ -26,6 +27,50 @@ The Docker release is tested on a separate machine, set up the way a stranger wo
 | Screens and speakers | A Google TV in a test room, a Nest Hub, a Samsung TV (DLNA) |
 
 ---
+
+## v1.12.0 — December 2026
+
+Images were built locally from the release code, and the install bundle was put together the way the release workflow does it.
+The update button was then pressed on the Windows machine, from v1.11.1 to the signed release candidate from GitHub:
+bundle and image signatures checked, about one minute with the images already downloaded, the same settings, users and
+logins before and after, no errors in the logs. The first press failed, and so did its rollback: the test install ran
+under its own Docker project name beside another KTSB, and the updater always uses the standard name. The settings and
+users were intact. With one install under the standard name it worked.
+
+The page looked frozen while it took a save point (about 35 seconds), and an old error stayed after a reload. That was fixed
+after this press, and checked in a real browser against a simulated KTSB, the old page beside the new one.
+
+**In the house first:** the one access check («one way in») ran on the house's own code before the release — lights, volume and
+speech by voice, and a whole night of background jobs: no wrong refusals. It ran there for one night, not for weeks.
+
+**In clean Docker installs (Windows 11 with Docker Desktop, and Linux):**
+- Fresh install from the bundle: 13 containers, no restarts, no errors from KTSB in the logs (SearXNG logs two
+  about Tor at every start), files only inside the install folder.
+- The profile choice: an Intel integrated GPU gets `medium` on Linux too (v1.11.1 chose `full`); NVIDIA gets `full`. The machine
+  with only an Intel GPU ran an earlier build of the same night; the install code did not change after it.
+- The one-time login code: shown by setup and in the start log; the old public PIN is refused; the code stops working once a PIN
+  is chosen. The same on an update where the admin had never changed the old PIN.
+- «At home or not?» on Docker Desktop: a new install starts as *not at home*, an updated one stays *at home* and asks the admin.
+- Update from v1.11.1 on Windows with users and settings (files replaced by hand, the way the updater does it): all settings kept, only
+  untouched templates renewed. Also `git pull` with locally changed settings files.
+- The access check, run inside the installed system: a stranger is refused, the household and an admin are let through.
+  After an update with changed tool permissions the household kept its access. Not tried there with a real
+  unrecognised voice. A timer set and fired. The cloud switched off with a key saved: refused with a clear text.
+- A copied or moved install folder: updates are refused, nothing is written to the old folder.
+- On Linux, `.env` keeps its owner after the updater has written to it, so `setup.sh` still runs.
+
+**Only automated tests, not seen live:** `setup.sh` on macOS, the changed onboarding text about another LLM machine, the developer
+compose file, the reload message, the honest «restarted», the chat opening at the newest message, the origin of a timer that asks
+the AI, and web text inside a night job.
+
+**Not tested:** the built-in Ollama and the model download, speech, web search, backup/restore and the setup wizard were
+not run again in Docker for this version (last tested with v1.11.0); the VPN; the new GUI cards by eye (checked through
+the API only); a notification all the way to a phone, Linux behind its own HTTPS address with a visitor from outside, macOS,
+Apple Silicon and ARM (not supported), weeks of running in Docker.
+
+**Known:** with two KTSB installs on one machine, updating one can replace the other's containers. The VPN button on the Users page cannot make a client in Docker (the image has no WireGuard tools); use
+wg-easy's own page. On Linux, a browser on the KTSB machine itself (`localhost`) counts as *not at home* on a new install until you choose
+otherwise. A machine with very many Docker networks can give KTSB an address range that hides your home network.
 
 ## v1.11.1 — November 2026
 

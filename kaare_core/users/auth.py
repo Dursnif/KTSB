@@ -9,10 +9,12 @@ Hemmeligheten lastes fra /kaare/configs/auth.env (JWT_SECRET).
 Genereres automatisk ved første oppstart og lagres.
 """
 
+import asyncio
 import base64
 import ipaddress
 import json as _j
 import logging
+import os
 import secrets
 import threading
 import time
@@ -21,7 +23,7 @@ from pathlib import Path
 
 import jwt
 import yaml
-from fastapi import Header, HTTPException, Query, status
+from fastapi import Header, HTTPException, status
 
 from kaare_core import (
     app_state,  # app_state.STM_REGISTRY is set by kaare_api at startup — read it per call
@@ -39,6 +41,8 @@ from kaare_core.crypto import (
     private_key_to_seed_phrase,
 )
 from kaare_core.memory.long_term import migrate_user_ltm
+from kaare_core.paths import ktsb_root
+from kaare_core.users import store as _users_store
 from kaare_core.users.profile_manager import process_vault_files
 from kaare_core.users.store import (
     SYSTEM_IDENTITIES,
@@ -58,13 +62,13 @@ logger = logging.getLogger(__name__)
 # Accounts that are system-only and never get a personal keypair
 SYSTEM_ACCOUNTS: set[str] = {"admin"} | set(SYSTEM_IDENTITIES)
 
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 
-SECRET_PATH = Path("/kaare/configs/auth.env")
+SECRET_PATH = ktsb_root() / "configs/auth.env"
 ALGORITHM = "HS256"
 
 try:
-    _auth_settings = yaml.safe_load(Path("/kaare/configs/settings.yaml").read_text())
+    _auth_settings = yaml.safe_load((ktsb_root() / "configs/settings.yaml").read_text())
     TOKEN_EXPIRY_HOURS: int = int(_auth_settings.get("token_expiry_hours", 4))
 except Exception:
     TOKEN_EXPIRY_HOURS = 4
@@ -110,6 +114,7 @@ def create_token(
         "role": role,
         "exp": datetime.now(UTC) + timedelta(hours=hours),
         "iat": datetime.now(UTC),
+        "jti": secrets.token_hex(12),  # N54: one id per token, so a logout ends exactly this token
     }
     if pin_change:
         payload["pin_change"] = True  # restricted until the PIN is changed (pin_change_blocks)
@@ -140,7 +145,12 @@ def pin_change_blocks(method: str, path: str, payload: dict) -> bool:
 
 def decode_token(token: str) -> dict:
     try:
-        return jwt.decode(token, _SECRET, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, _SECRET, algorithms=[ALGORITHM])
+        if is_revoked(payload):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Logged out — please log in again."
+            )
+        return payload
     except jwt.ExpiredSignatureError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Token expired — please log in again."
@@ -194,7 +204,7 @@ def _restore_stm_from_history(username: str, stm) -> None:
     Archives are plain JSON (pre-encryption or pre-Phase2) so no session key is needed.
     """
 
-    hist_dir = Path("/kaare/state/stm_history")
+    hist_dir = ktsb_root() / "state/stm_history"
     if not hist_dir.exists():
         return
     candidates = []
@@ -260,7 +270,7 @@ async def unlock_session(username: str, pin: str, expires_at: float) -> tuple[bo
             if app_state.STM_REGISTRY is not None:
                 stm = app_state.STM_REGISTRY.get(username)
                 if stm.snapshot_counts()["dialog_turns"] == 0:
-                    loaded = stm.load_snapshot(f"/kaare/state/stm_users/{username}.json")
+                    loaded = stm.load_snapshot(f"{ktsb_root()}/state/stm_users/{username}.json")
                     if loaded:
                         logger.info(f"[AUTH] STM reloaded from encrypted snapshot for {username}")
                 # If still empty (snapshot was written after a blank restart), fall back to
@@ -293,8 +303,99 @@ async def unlock_session(username: str, pin: str, expires_at: float) -> tuple[bo
         return False, None
 
 
-async def end_session(username: str) -> None:
-    """Revoke in-RAM private key on logout."""
+# ── Logout deny list (N54) ────────────────────────────────────────────────────
+# A logout ends the token itself: its key goes here until the token would have expired anyway. Kept in RAM for the hot
+# path (decode_token), mirrored to a small JSON file next to users.db so a restart — or another process that checks
+# tokens — sees it. The file is stat'ed at most once a second and re-read only when it changed.
+
+_REVOKED: dict[str, int] = {}  # key (jti, or «user@iat» for tokens from before jti) → exp (unix s)
+_REVOKED_LOCK = threading.Lock()
+_REVOKED_SEEN = {"mtime": 0.0, "checked": 0.0}
+_REVOKED_MAX = 10_000
+_REVOKED_STAT_S = 1.0
+
+
+def _revoked_path() -> Path:
+    return Path(_users_store.DB_PATH).parent / "revoked_tokens.json"
+
+
+def _revoke_key(payload: dict) -> str:
+    jti = payload.get("jti")
+    return str(jti) if jti else f"{payload.get('sub', '')}@{int(payload.get('iat') or 0)}"
+
+
+def _read_revoked_file(path: Path, now: int) -> dict[str, int]:
+    try:
+        data = _j.loads(path.read_text(encoding="utf-8"))
+        return {str(k): int(v) for k, v in (data or {}).items() if int(v) > now}
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        logger.warning(f"[AUTH] revoked-token list unreadable ({type(e).__name__}) — keeping the list in memory")
+        return dict(_REVOKED)
+
+
+def reload_revoked(force: bool = False) -> None:
+    """Pick up logouts written by another process or before a restart. Never raises."""
+    mono = time.monotonic()
+    if not force and mono - _REVOKED_SEEN["checked"] < _REVOKED_STAT_S:
+        return
+    _REVOKED_SEEN["checked"] = mono
+    path = _revoked_path()
+    try:
+        mtime = path.stat().st_mtime
+    except FileNotFoundError:
+        mtime = 0.0
+    except Exception:
+        return
+    if not force and mtime == _REVOKED_SEEN["mtime"]:
+        return
+    with _REVOKED_LOCK:
+        if mtime == 0.0 and not force:
+            _REVOKED_SEEN["mtime"] = 0.0
+            return  # file gone: keep what this process revoked itself
+        fresh = _read_revoked_file(path, int(time.time())) if mtime else {}
+        _REVOKED.clear()
+        _REVOKED.update(fresh)
+        _REVOKED_SEEN["mtime"] = mtime
+
+
+def is_revoked(payload: dict) -> bool:
+    reload_revoked()
+    return _revoke_key(payload) in _REVOKED
+
+
+def revoke_token(payload: dict) -> None:
+    """Deny this token until its own expiry. RAM first (works even if the file cannot be written), then the file."""
+    now = int(time.time())
+    exp = int(payload.get("exp") or now + TOKEN_EXPIRY_HOURS * 3600)
+    if exp <= now:
+        return
+    path = _revoked_path()
+    with _REVOKED_LOCK:
+        merged = {**_read_revoked_file(path, now), **{k: v for k, v in _REVOKED.items() if v > now}}
+        merged[_revoke_key(payload)] = exp
+        if len(merged) > _REVOKED_MAX:  # bounded: keep the tokens that live longest
+            merged = dict(sorted(merged.items(), key=lambda kv: kv[1])[-_REVOKED_MAX:])
+        _REVOKED.clear()
+        _REVOKED.update(merged)
+        try:
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(_j.dumps(merged), encoding="utf-8")
+            os.chmod(tmp, 0o660)
+            os.replace(tmp, path)
+            _REVOKED_SEEN["mtime"] = path.stat().st_mtime
+        except Exception as e:  # a guard/IO error must never break logout; RAM still denies it
+            logger.warning(f"[AUTH] revoked-token list not saved ({type(e).__name__}) — denied in this process only")
+
+
+async def end_session(username: str, payload: dict | None = None) -> None:
+    """Logout: end this token (deny list, N54) and revoke the in-RAM private key."""
+    if payload:
+        try:
+            await asyncio.to_thread(revoke_token, payload)
+        except Exception as e:
+            logger.warning(f"[AUTH] token revoke failed for {username}: {e}")
     await _session_keys.revoke_session_key(username)
 
 
@@ -387,18 +488,91 @@ def get_all_last_seen() -> dict[str, str]:
 # ── Network context ────────────────────────────────────────────────────────────
 
 
+# ── Unseen sources (P120-u01 E6) ─────────────────────────────────────────────────────────────────────────────────────
+# Behind Docker Desktop's NAT every client on the network arrives as the Docker network's gateway, so KTSB cannot see
+# where a connection comes from. The household chooses in the GUI how such connections count (`network.unseen_sources`:
+# «not_home» — the default for a new install — or «home», what an existing install gets on upgrade). Measured: on Linux
+# a client on the network arrives with its real address (DT05-s04); a browser on the KTSB machine itself may still come
+# through the gateway there (not measured yet). Containers of the install (other addresses in Docker's range) stay local.
+_UNSEEN_STATE = ktsb_root() / "state" / "network_unseen.json"
+_gateway_cache: dict = {"ip": None}
+_unseen_seen_mem: dict = {"seen": None}
+
+
+def _in_container() -> bool:
+    return Path("/.dockerenv").exists()
+
+
+def _docker_gateway() -> str:
+    """The container's default gateway (= the address every NATed client arrives from), read once from /proc/net/route;
+    '' outside a container or when it cannot be read."""
+    if _gateway_cache["ip"] is not None:
+        return _gateway_cache["ip"]
+    ip = ""
+    if _in_container():
+        try:
+            for line in Path("/proc/net/route").read_text().splitlines()[1:]:
+                parts = line.split()
+                if len(parts) > 2 and parts[1] == "00000000":  # default route; gateway is little-endian hex
+                    ip = str(ipaddress.IPv4Address(bytes.fromhex(parts[2])[::-1]))
+                    break
+        except Exception as e:
+            logger.warning(f"[AUTH] could not read the container's gateway: {e}")
+    _gateway_cache["ip"] = ip
+    return ip
+
+
+def is_unseen_source(client_ip: str) -> bool:
+    """True when `client_ip` is the Docker gateway inside a container — the address that hides where a client is."""
+    return _in_container() and bool(client_ip) and client_ip == _docker_gateway()
+
+
+def unseen_sources_seen() -> bool:
+    """Has this install ever had a connection whose source it could not see? (The GUI shows the choice only then.)"""
+    if _unseen_seen_mem["seen"] is None:
+        _unseen_seen_mem["seen"] = _UNSEEN_STATE.is_file()
+    return bool(_unseen_seen_mem["seen"])
+
+
+def _note_unseen() -> None:
+    if unseen_sources_seen():
+        return
+    _unseen_seen_mem["seen"] = True
+    try:
+        _UNSEEN_STATE.parent.mkdir(parents=True, exist_ok=True)
+        _UNSEEN_STATE.write_text(_j.dumps({"first_seen": datetime.now(UTC).isoformat()}), encoding="utf-8")
+        logger.info("[AUTH] a connection whose source KTSB cannot see (Docker gateway) — the GUI now offers the choice")
+    except Exception as e:
+        logger.warning(f"[AUTH] could not note the unseen connection: {e}")
+
+
+def unseen_ack() -> bool:
+    """The admin closed the «KTSB cannot see where connections come from» card."""
+    try:
+        return bool(_j.loads(_UNSEEN_STATE.read_text(encoding="utf-8")).get("ack"))
+    except Exception:
+        return False
+
+
+def set_unseen_ack() -> None:
+    try:
+        data = _j.loads(_UNSEEN_STATE.read_text(encoding="utf-8")) if _UNSEEN_STATE.is_file() else {}
+        data["ack"] = True
+        _UNSEEN_STATE.parent.mkdir(parents=True, exist_ok=True)
+        _UNSEEN_STATE.write_text(_j.dumps(data), encoding="utf-8")
+    except Exception as e:
+        logger.warning(f"[AUTH] could not store the card's dismissal: {e}")
+
+
 def get_network_context(client_ip: str) -> str:
     """Returns 'local', 'vpn', or 'external' based on the client IP (pass
     kaare_core.client_ip.client_ip(request), never a raw X-Forwarded-For).
-    Subnets come from the GUI (Settings → General → Network and access) via
-    get_network_settings(). Docker bridge (172.16.0.0/12) counts as local: behind Docker Desktop's
-    NAT every LAN client arrives from the gateway, so the real address is not visible there.
-    Fails closed to 'external' (DT03 R6) — before, any parse error made the caller 'local'."""
+    Order: loopback → the GUI-set home networks and VPN network (Settings → General → Network and access — the admin's
+    explicit choice wins, E6b) → the Docker gateway inside a container (unseen source: the household's GUI choice, E6) →
+    Docker's own range 172.16.0.0/12 (the install's other containers) → external. Fails closed to 'external' (DT03 R6)."""
     try:
         ip = ipaddress.ip_address(client_ip)
         if ip.is_loopback:
-            return "local"
-        if ip in ipaddress.ip_network("172.16.0.0/12"):
             return "local"
         net = get_network_settings()
         for subnet_str in net["local_subnets"]:
@@ -407,8 +581,16 @@ def get_network_context(client_ip: str) -> str:
                     return "local"
             except ValueError:
                 continue
-        if ip in ipaddress.ip_network(net["vpn_subnet"], strict=False):
-            return "vpn"
+        try:
+            if ip in ipaddress.ip_network(net["vpn_subnet"], strict=False):
+                return "vpn"
+        except ValueError:
+            pass
+        if is_unseen_source(client_ip):
+            _note_unseen()
+            return "local" if net.get("unseen_sources") == "home" else "external"
+        if ip in ipaddress.ip_network("172.16.0.0/12"):
+            return "local"
         return "external"
     except Exception:
         return "external"
@@ -433,13 +615,11 @@ def require_admin(authorization: str = Header(default="")) -> dict:
     return payload
 
 
-def require_image_auth(
-    authorization: str = Header(default=""),
-    token: str | None = Query(default=None),
-) -> dict:
-    """Dependency for image endpoints: accepts JWT from Authorization header OR ?token= query param.
-    The query-param path exists because <img src="..."> in browsers cannot send custom headers."""
-    raw = token or (authorization.split(" ", 1)[1] if authorization.startswith("Bearer ") else "")
+def require_image_auth(authorization: str = Header(default="")) -> dict:
+    """Dependency for the picture endpoints (/api/image, /api/card, /api/frigate_snapshot): the login only in the
+    Authorization header. Never a token in the URL (N54, 2026-12-01): the access log and the browser history kept working
+    logins. Browsers load these pictures by fetch with the header → object URL (Home.tsx, CardFrame)."""
+    raw = authorization.split(" ", 1)[1] if authorization.startswith("Bearer ") else ""
     if not raw:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing token.")
     payload = decode_token(raw)

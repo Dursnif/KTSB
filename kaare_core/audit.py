@@ -15,9 +15,10 @@ Logged events:
 import json
 import logging
 from datetime import UTC, datetime
-from pathlib import Path
 
-_LOG_PATH = Path("/kaare/logs/audit.log")
+from kaare_core.paths import ktsb_root
+
+_LOG_PATH = ktsb_root() / "logs/audit.log"
 _log = logging.getLogger(__name__)
 
 

@@ -97,7 +97,7 @@ def test_template_defaults():
     assert services["memory_embed"]["model"] == mem.DEFAULT_MODEL
     assert services["internal"]["semantic_embed"] == "http://kaare-semantic-embed:11500"
     settings = yaml.safe_load((ROOT / "configs_default/settings.yaml").read_text())
-    assert settings["models_dir"] == "/kaare/models"
+    assert "models_dir" not in settings  # the default lives in code: <KTSB root>/models
 
 
 def test_no_fixed_vector_size_in_memory_code():
@@ -181,7 +181,7 @@ def test_voice_bridge_reads_api_address_from_services_yaml():
     src = (ROOT / "services/voice/voice_bridge.py").read_text()
     assert '_svc.get("internal", {}).get("kaare_api")' in src
     assert 'cfg["kaare"]["api_url"]' not in src
-    settings = yaml.safe_load((ROOT / "services/voice/configs/voice_settings.yaml").read_text())
+    settings = yaml.safe_load((ROOT / "configs_default/voice_settings.yaml").read_text())
     assert "api_url" not in settings["kaare"] and "ws_url" not in settings["kaare"]
     assert (
         yaml.safe_load((ROOT / "configs_default/services.yaml").read_text())["internal"][

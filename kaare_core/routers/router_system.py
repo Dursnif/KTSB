@@ -5,11 +5,13 @@ import platform
 import re
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 import yaml
@@ -47,15 +49,16 @@ from kaare_core.normalcy import (
 from kaare_core.normalcy import (
     get_recent_anomalies as _get_anomalies,
 )
+from kaare_core.paths import ktsb_root
 from kaare_core.users.auth import require_admin as _require_admin
 from kaare_core.vpn import create_client, delete_client, list_clients
 
 router = APIRouter()
 
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
-_SERVICES_PATH = Path("/kaare/configs/services.yaml")
-_LLM_PATH = Path("/kaare/configs/llm.yaml")
-_FRIGATE_CAMERAS_PATH = Path("/kaare/configs/frigate_cameras.yaml")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
+_SERVICES_PATH = ktsb_root() / "configs/services.yaml"
+_LLM_PATH = ktsb_root() / "configs/llm.yaml"
+_FRIGATE_CAMERAS_PATH = ktsb_root() / "configs/frigate_cameras.yaml"
 
 _RESTARTABLE_SERVICES = {
     "kaare": "kaare.service",
@@ -71,6 +74,24 @@ _RESTARTABLE_SERVICES = {
 }
 
 _IN_DOCKER = os.path.exists("/.dockerenv")
+
+# N48 B1: a restart is «done» only when the service is back — its port answers (address from services.yaml), or, for a
+# unit without a port, the same process has stayed up for RESTART_STABLE_S. These are UI wait limits, not behaviour:
+# nothing in KTSB depends on them, and a slow service past the limit is reported honestly («started, not answering
+# yet») while the status dot keeps showing the truth — so they are constants, not a GUI setting (rule 25 exception).
+RESTART_READY_TIMEOUT_S = 90.0
+RESTART_STABLE_S = 5.0
+RESTART_POLL_S = 0.5
+# This API process — changes on every start, so the page can see that a NEW process answers after «restart Kåre».
+_BOOT_ID = f"{os.getpid()}-{time.time_ns()}"
+# Restartable services whose address is a URL in services.yaml (section, key).
+_READY_URLS = {
+    "gateway": ("internal", "ha_gateway"),
+    "semantic_embed": ("internal", "semantic_embed"),
+    "voice": ("internal", "voice_bridge"),
+    "embedding": ("ollama", "embed"),
+}
+_LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 # Maps _RESTARTABLE_SERVICES keys to the actual docker-compose service names
 # (docker-compose.yml). Container *names* depend on the compose project
@@ -145,11 +166,11 @@ async def api_health_check(_u=Depends(_require_admin)):
         result = await asyncio.get_event_loop().run_in_executor(
             None,
             lambda: subprocess.run(
-                [sys.executable, "/kaare/scripts/health_check.py", "--json"],
+                [sys.executable, f"{ktsb_root()}/scripts/health_check.py", "--json"],
                 capture_output=True,
                 text=True,
                 timeout=30,
-                env={**os.environ, "PYTHONPATH": "/kaare"},
+                env={**os.environ, "PYTHONPATH": str(ktsb_root())},
             ),
         )
         return json.loads(result.stdout)
@@ -166,11 +187,11 @@ async def api_run_tests(_u=Depends(_require_admin)):
         result = await asyncio.get_event_loop().run_in_executor(
             None,
             lambda: subprocess.run(
-                [sys.executable, "/kaare/scripts/run_tests.py"],
+                [sys.executable, f"{ktsb_root()}/scripts/run_tests.py"],
                 capture_output=True,
                 text=True,
                 timeout=60,
-                env={**os.environ, "PYTHONPATH": "/kaare"},
+                env={**os.environ, "PYTHONPATH": str(ktsb_root())},
             ),
         )
         if not result.stdout.strip():
@@ -219,7 +240,7 @@ async def api_get_cameras(_u=Depends(_require_admin)):
 
     svc_cam_names: dict = {}
     try:
-        svc_cfg = yaml.safe_load(Path("/kaare/configs/services.yaml").read_text()) or {}
+        svc_cfg = yaml.safe_load((ktsb_root() / "configs/services.yaml").read_text()) or {}
         frigate_url = (svc_cfg.get("frigate") or {}).get("url", "http://localhost:5000")
         svc_cam_names = (svc_cfg.get("frigate") or {}).get("camera_names") or {}
         async with httpx.AsyncClient(timeout=5.0) as client:
@@ -429,7 +450,7 @@ def api_system_status(_u=Depends(_require_admin)):
     ha_domain_on = domains.get("home_assistant", {}).get("enabled", False)
     ha_token = ""
     try:
-        _ha_env = Path("/kaare/configs/ha_token.env")
+        _ha_env = ktsb_root() / "configs/ha_token.env"
         if _ha_env.exists():
             for ln in _ha_env.read_text(encoding="utf-8").splitlines():
                 ln = ln.strip()
@@ -726,7 +747,7 @@ async def api_get_hardware(refresh: bool = False, _u=Depends(_require_admin)):
 def _detect_hardware(refresh: bool) -> dict:
     """Blocking hardware probe (/proc, sysfs, nvidia-smi) — runs in a worker thread."""
 
-    hw_path = Path("/kaare/state/hardware.json")
+    hw_path = ktsb_root() / "state/hardware.json"
 
     if not refresh and hw_path.exists():
         try:
@@ -896,9 +917,9 @@ async def api_restart_service(
                 os.kill(os.getpid(), signal.SIGTERM)
 
             background_tasks.add_task(_docker_self_restart)
-            return {"ok": True, "unit": unit, "docker": True}
+            return {"ok": True, "unit": unit, "docker": True, **_self_watch()}
 
-        return restart_service_blocking(service_key)
+        return await asyncio.to_thread(restart_service_blocking, service_key, True)
 
     # Bare-metal / systemd path
     if service_key == "kaare":
@@ -910,16 +931,115 @@ async def api_restart_service(
             )
 
         background_tasks.add_task(_self_restart)
-        return {"ok": True, "unit": unit}
+        return {"ok": True, "unit": unit, **_self_watch()}
 
-    return restart_service_blocking(service_key)
+    # N48 B1: wait until the service answers — in a thread, the API keeps serving meanwhile
+    return await asyncio.to_thread(restart_service_blocking, service_key, True)
 
 
-def restart_service_blocking(service_key: str) -> dict:
+def _self_watch() -> dict:
+    """N48 B1: the API cannot wait for its own restart — the page polls /api/admin/boot_id until a new id answers."""
+    return {"self": True, "boot_id": _BOOT_ID, "ready_timeout_s": RESTART_READY_TIMEOUT_S}
+
+
+@router.get("/api/admin/boot_id")
+async def api_boot_id(_u=Depends(_require_admin)):
+    """Which API process is answering (changes on every start) — lets the page see «restart Kåre» finish."""
+    return {"boot_id": _BOOT_ID}
+
+
+def _ready_target(service_key: str) -> tuple[str, int] | None:
+    """(host, port) that answers when the service is up, from services.yaml; None = no known port."""
+    host, port = None, None
+    try:
+        if service_key in _READY_URLS:
+            url = urlparse(str(_svc(*_READY_URLS[service_key]) or ""))
+            host, port = url.hostname, url.port
+        port = int(port) if port else None
+    except (TypeError, ValueError):
+        return None
+    if not host or not port:
+        return None
+    if host == "0.0.0.0":
+        host = "127.0.0.1"
+    if _IN_DOCKER and host in _LOOPBACK:
+        return None  # loopback in the API container is the API itself, not the service's container
+    return host, port
+
+
+def _port_answers(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=1.0):
+            return True
+    except OSError:
+        return False
+
+
+def _unit_main_pid(unit: str) -> int:
+    """The unit's main process id while it is active, else 0."""
+    try:
+        r = subprocess.run(["systemctl", "show", "-p", "ActiveState", "-p", "MainPID", unit],
+                           capture_output=True, text=True, timeout=3)
+        props = dict(line.split("=", 1) for line in (r.stdout or "").splitlines() if "=" in line)
+        return int(props.get("MainPID") or 0) if props.get("ActiveState") == "active" else 0
+    except Exception:
+        return 0
+
+
+def _docker_life(container_id: str) -> tuple[str, str | None]:
+    """(identity of the running container instance — '' when not running, its health status or None)."""
+    try:
+        r = _docker_socket_client().get(f"/containers/{container_id}/json")
+        r.raise_for_status()
+        st = r.json().get("State") or {}
+        health = (st.get("Health") or {}).get("Status")
+        return (str(st.get("StartedAt") or "x") if st.get("Running") else ""), health
+    except Exception:
+        return "", None
+
+
+def _wait_ready(service_key: str, unit: str, container_id: str = "") -> dict:
+    """Wait until the restarted service is really back (see RESTART_* above). Blocking — run in a thread."""
+    t0 = time.monotonic()
+    deadline = t0 + RESTART_READY_TIMEOUT_S
+    target = _ready_target(service_key)
+    check = "port" if target else "stable"
+    if container_id and _docker_life(container_id)[1] is not None:
+        check = "docker_health"  # the image's own health check knows best
+    last, since = None, 0.0
+    while True:
+        now = time.monotonic()
+        if check == "docker_health":
+            ready = _docker_life(container_id)[1] == "healthy"
+        elif check == "port":
+            ready = _port_answers(*target)
+        else:
+            life = _docker_life(container_id)[0] if container_id else _unit_main_pid(unit)
+            if not life or life != last:
+                last, since = life, now
+            ready = bool(life) and now - since >= RESTART_STABLE_S
+        if ready:
+            return {"ready": True, "check": check, "waited_s": round(now - t0, 1)}
+        if now >= deadline:
+            return {"ready": False, "check": check, "waited_s": round(now - t0, 1)}
+        time.sleep(RESTART_POLL_S)
+
+
+def _ready_result(service_key: str, unit: str, base: dict, container_id: str = "") -> dict:
+    ready = _wait_ready(service_key, unit, container_id)
+    if ready["ready"]:
+        return {**base, **ready}
+    return {**base, **ready, "ok": False, "started": True, "code": "not_ready",
+            "error": f"started, but not answering after {int(RESTART_READY_TIMEOUT_S)} s"}
+
+
+def restart_service_blocking(service_key: str, wait_ready: bool = False) -> dict:
     """Restart one sibling service (not the API itself) — Docker container or systemd unit.
 
     Blocks until the restart has completed (up to ~30 s); call it from a worker thread when
-    used inside async code. Also used by the semantic-memory model switch (P126)."""
+    used inside async code. Also used by the semantic-memory model switch (P126).
+    `wait_ready` (N48 B1, the Maintenance button): also wait until the service really answers (up to
+    RESTART_READY_TIMEOUT_S) — `ok` is False with `code: not_ready` when it started but did not come back in time."""
     unit = _RESTARTABLE_SERVICES.get(service_key)
     if unit is None or service_key == "kaare":
         return {"ok": False, "error": f"Not restartable this way: {service_key}"}
@@ -946,7 +1066,8 @@ def restart_service_blocking(service_key: str) -> dict:
                 timeout=30.0,
             )
             r.raise_for_status()
-            return {"ok": True, "unit": unit, "docker": True}
+            base = {"ok": True, "unit": unit, "docker": True}
+            return _ready_result(service_key, unit, base, container["Id"]) if wait_ready else base
         except Exception as e:
             return {"ok": False, "docker": True, "error": f"Docker restart failed: {e}"}
 
@@ -959,9 +1080,10 @@ def restart_service_blocking(service_key: str) -> dict:
         )
         if result.returncode != 0:
             return {"ok": False, "error": result.stderr.strip() or "systemctl failed"}
-        return {"ok": True, "unit": unit}
     except Exception as e:
         return {"ok": False, "error": str(e)}
+    base = {"ok": True, "unit": unit}
+    return _ready_result(service_key, unit, base) if wait_ready else base
 
 
 @router.post("/api/admin/settings/rollback")
@@ -1172,7 +1294,7 @@ async def api_normalcy_uncorrect(body: _CorrectionKeyBody, u=Depends(_require_ad
 async def api_normalcy_snapshot(event_id: str, u=Depends(_require_admin)):
     """Proxy a Frigate event snapshot to the frontend."""
     try:
-        svc_cfg = yaml.safe_load(Path("/kaare/configs/services.yaml").read_text()) or {}
+        svc_cfg = yaml.safe_load((ktsb_root() / "configs/services.yaml").read_text()) or {}
         frigate_url = (svc_cfg.get("frigate") or {}).get("url", "http://localhost:5000")
         async with httpx.AsyncClient(timeout=10.0) as client:
             r = await client.get(

@@ -16,14 +16,14 @@ import json
 import os
 import sys
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from kaare_core.dev_slot import changes as changes_mod
 from kaare_core.dev_slot.config import get_dev_slot_config
 from kaare_core.memory import learning_store
+from kaare_core.paths import ktsb_root
 from kaare_core.tools.trace_reader import collect_traces
 
-KAARE_ROOT = Path("/kaare")
+KAARE_ROOT = ktsb_root()
 HEALTH_SCRIPT = KAARE_ROOT / "scripts" / "health_check.py"
 _HEALTH_TIMEOUT_S = 180
 _NEXT_TURN_WINDOW_S = 600  # a user turn this soon after a trace is linked as its "next turn"

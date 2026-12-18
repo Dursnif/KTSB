@@ -12,13 +12,14 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-sys.path.insert(0, "/kaare")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import aiomqtt
 
 from kaare_core import config_store, log_buffer
 from kaare_core.background import spawn
 from kaare_core.config import get_service as _svc
 from kaare_core.frigate_user import box_track
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import rawlog
 from kaare_core.tools.i18n import get_lang as _get_lang
 from kaare_core.tools.i18n import t as _t_i18n
@@ -26,8 +27,8 @@ from kaare_core.users import frigate_consent
 
 log = logging.getLogger("mqtt_adapter")
 
-_FRIGATE_LOG = Path("/kaare/logs/frigate_mqtt.log")
-_ZIGBEE_CONTEXT_PATH = Path("/kaare/state/zigbee_context.json")
+_FRIGATE_LOG = ktsb_root() / "logs/frigate_mqtt.log"
+_ZIGBEE_CONTEXT_PATH = ktsb_root() / "state/zigbee_context.json"
 
 
 def _write_event_log(event_type: str, level: str, message: str, extra: dict | None = None) -> None:
@@ -176,7 +177,7 @@ def _process_zigbee_awareness(topic: str, payload_bytes: bytes) -> None:
         log.debug("Zigbee context write error: %s", e)
 
 
-_MQTT_ENV_PATH = Path("/kaare/configs/mqtt.env")
+_MQTT_ENV_PATH = ktsb_root() / "configs/mqtt.env"
 # What a live connection depends on — a change in any of these (GUI save) reconnects; nothing else does.
 _CONN_KEYS = ("host", "port", "username", "password", "tls_enabled", "client_id", "topic_events")
 _config_changed: asyncio.Event | None = None
@@ -274,22 +275,26 @@ async def _process_frigate_event(payload_bytes: bytes) -> None:
         box_track.note(event_id, after)
     _STATUS["last_event_ts"] = datetime.now(UTC).isoformat()
 
+    # DT05 (R-PERSON-04): a name Frigate claims (face or plate, `sub_label`) is not checked by KTSB — it never goes into
+    # a log or Argus line, only whether one was claimed. Checked names reach KTSB through the Frigate user's pipe (the
+    # end-event hook below, RAM only).
+    name_claimed = bool(sub_label)
     log.debug(
-        "Frigate MQTT event: type=%s camera=%s label=%s score=%.2f zones=%s sub_label=%s duration=%.1fs",
+        "Frigate MQTT event: type=%s camera=%s label=%s score=%.2f zones=%s name_claimed=%s duration=%.1fs",
         event_type,
         camera,
         label,
         float(score),
         zones,
-        sub_label,
+        name_claimed,
         duration,
     )
 
     level = "warning" if (label == "person" and float(score) >= 0.6) else "info"
     _mqtt_lang = _get_lang("global")
     _sub_label_suffix = (
-        _t_i18n("mqtt_frigate_sub_label_suffix", _mqtt_lang, sub_label=sub_label)
-        if sub_label
+        _t_i18n("mqtt_frigate_sub_label_suffix", _mqtt_lang)
+        if name_claimed
         else ""
     )
     _write_event_log(
@@ -309,8 +314,7 @@ async def _process_frigate_event(payload_bytes: bytes) -> None:
             "score": float(score),
             "zones": zones,
             "event_id": event_id,
-            "sub_label": sub_label,
-            "sub_label_score": sub_label_score,
+            "name_claimed": name_claimed,
             "duration": duration,
         },
     )

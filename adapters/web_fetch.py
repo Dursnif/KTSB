@@ -30,7 +30,6 @@ import socket
 import time
 import urllib.robotparser
 from collections.abc import Callable
-from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -38,11 +37,12 @@ import trafilatura
 import yaml
 
 from kaare_core.config import get_service
+from kaare_core.paths import ktsb_root
 from kaare_core.version import get_version
 
 log = logging.getLogger(__name__)
 
-_TRUSTED_PATH = Path("/kaare/configs/trusted_sources.yaml")
+_TRUSTED_PATH = ktsb_root() / "configs/trusted_sources.yaml"
 _ALLOWED_SCHEMES = {"http", "https"}
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _MAX_REDIRECTS = 5

@@ -51,16 +51,16 @@ def home(tmp_path, monkeypatch):
 
 def test_guess_is_encrypted_labelled_and_only_a_pointer_in_weights(home):
     users, _key = home
-    assert ktsb_file.add_guess("user_x", "work_and_education", "current_job_title", "185", source="meeting",
+    assert ktsb_file.add_guess("user_x", "work_and_education", "current_job_title", "Nr 185", source="meeting",
                                rid="rid-refl-1") == "stored"
     raw = (users / "user_x" / "ktsb_file.enc").read_text()
-    assert "185" not in raw and "current_job_title" not in raw  # encrypted
+    assert "Nr 185" not in raw and "current_job_title" not in raw  # encrypted
     g = ktsb_file.guesses("user_x")
-    assert len(g) == 1 and g[0]["value"] == "185" and g[0]["source"] == "meeting" and g[0]["rid"] == "rid-refl-1"
+    assert len(g) == 1 and g[0]["value"] == "Nr 185" and g[0]["source"] == "meeting" and g[0]["rid"] == "rid-refl-1"
     assert g[0]["status"] == "guess" and g[0]["ts"]
     rows = weights.get_store().rows(("person_fact", "work_and_education.current_job_title", "user_x"))
     assert rows["evidence"][0]["source_class"] == "self" and rows["evidence"][0]["pointer"] == f"ktsb_file:{g[0]['id']}"
-    assert "185" not in repr(rows)
+    assert "Nr 185" not in repr(rows)
 
 
 def test_no_key_means_a_vault_entry_and_an_unreadable_file_is_never_overwritten(home):
@@ -80,15 +80,15 @@ def test_no_key_means_a_vault_entry_and_an_unreadable_file_is_never_overwritten(
 
 def test_meeting_extract_writes_a_guess_not_the_profile(home, monkeypatch):
     async def fake_extract(text, hint, lang):
-        return {"section": "work_and_education", "field": "current_job_title", "value": "185"}
+        return {"section": "work_and_education", "field": "current_job_title", "value": "Nr 185"}
 
     monkeypatch.setattr(evaluator, "_extract_fact_json", fake_extract)
     monkeypatch.setattr(evaluator, "get_lang", lambda uid: "nb")
     monkeypatch.setattr(evaluator, "vault_or_update_nested_field",
                         lambda *a, **k: pytest.fail("the meeting must not write the profile"))
-    asyncio.run(evaluator.extract_facts_from_meeting("user_x", "Kåre: 185 er jobben hans.", rid="rid-refl-2"))
+    asyncio.run(evaluator.extract_facts_from_meeting("user_x", "Kåre: Nr 185 er jobben hans.", rid="rid-refl-2"))
     g = ktsb_file.guesses("user_x")
-    assert [(x["field"], x["value"], x["source"], x["rid"]) for x in g] == [("current_job_title", "185", "meeting",
+    assert [(x["field"], x["value"], x["source"], x["rid"]) for x in g] == [("current_job_title", "Nr 185", "meeting",
                                                                             "rid-refl-2")]
 
 
@@ -123,7 +123,7 @@ def test_live_reply_vault_is_marked_as_the_users_own(home, monkeypatch):
 def test_move_meeting_fields(home):
     _users, _key = home
     p = profile_manager.load_profile("user_x")
-    p["work_and_education"] = {**(p.get("work_and_education") or {}), "current_job_title": "185"}
+    p["work_and_education"] = {**(p.get("work_and_education") or {}), "current_job_title": "Nr 185"}
     p["identity"] = {**(p.get("identity") or {}), "preferred_name": "Tove", "nickname": "keep me"}
     profile_manager.save_profile("user_x", p)
     moved = ktsb_file.move_meeting_fields("user_x", [("work_and_education", "current_job_title", "2026-11-08"),
@@ -133,9 +133,9 @@ def test_move_meeting_fields(home):
     prof = profile_manager.load_profile("user_x")
     assert prof["work_and_education"]["current_job_title"] is None and prof["identity"]["preferred_name"] is None
     assert prof["identity"]["nickname"] == "keep me"
-    assert all("185" not in str(c) and "Tove" not in str(c) for c in prof["change_log"])
+    assert all("Nr 185" not in str(c) and "Tove" not in str(c) for c in prof["change_log"])
     g = {(x["field"], x["value"], x["ts"]) for x in ktsb_file.guesses("user_x")}
-    assert g == {("current_job_title", "185", "2026-11-08"), ("preferred_name", "Tove", "2026-11-12")}
+    assert g == {("current_job_title", "Nr 185", "2026-11-08"), ("preferred_name", "Tove", "2026-11-12")}
 
 
 # ── user_knowledge encrypted ──

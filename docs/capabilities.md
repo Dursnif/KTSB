@@ -74,8 +74,8 @@ optional voice output on any speaker on the network.
 
 **Where:** Any user message; aliases configured on the **Rooms and aliases** page (admin menu)
 
-The main agent connects to Home Assistant and can control anything HA knows about: lights, locks,
-thermostats, covers, media players, scenes, and scripts.
+The main agent connects to Home Assistant and can control lights, switches, fans,
+thermostats, covers (open and close), media players, scenes and scripts.
 
 **How it works:**
 1. User says something like *"dim the bedroom lights to 30%"*
@@ -438,8 +438,8 @@ its own timeout; a failure or timeout in one step does not stop the steps after 
 
 `kaare_night_sequence.py` runs configurable retention rules before anything else:
 - Deletes conversations (`interactions`) and episodes older than the set number of days
-  (0 = keep forever, the default), and thought history (`think_cache`) older than 30 days
-- Limits are set in Settings → General → Logs and data (Expert)
+  (0 = keep forever, the default), and keeps thought history (`think_cache`) within a size limit (20 MB by default), oldest first
+- Limits are set in Settings → Logs/Storage → Logs and data (Expert)
 
 ### Step 1 — Memory compression (up to 60 min)
 
@@ -450,7 +450,7 @@ its own timeout; a failure or timeout in one step does not stop the steps after 
 3. Stores each episode in SQLite and indexes it in Qdrant for semantic search
 4. Compresses yesterday's STM into a daily summary
 5. Ingests Jing's accumulated thought fragments into the global episode stream (batches of 30)
-6. Cleans up Argus events older than 30 days from Qdrant
+6. Keeps Argus events in Qdrant within their size limit (2 GB by default), oldest days first
 7. Recomputes the Frigate anomaly baseline (see section 4) from the last 28 days of history
 
 Result: tomorrow's semantic search includes today's conversations.
@@ -710,7 +710,7 @@ Miss Library can search one or more local Wikipedia collections in Qdrant (BGE-M
 all in parallel with the primary first, fetch whole articles across them, and — when a
 structured database is configured — return tables and lists. Wikis are registered under
 `wiki:` in `services.yaml`; the shipped template has none. Building a collection is a manual
-step today; GUI support for it is planned.
+step today.
 
 ### Norwegian law (optional)
 
@@ -905,7 +905,8 @@ cannot be edited, given VPN or a voice profile, or deleted.
 
 - PIN-based login (bcrypt hashed, minimum 6 digits; trivial patterns such as `1234` blocked
   for new PINs; existing shorter PINs remain valid until changed)
-- **PIN change enforced on first login:** the default admin (`admin` / `1234`) and new
+- **PIN change enforced on first login:** the first admin login uses a one-time code
+  (shown by setup, in the start log and in `state/users/first_login_code`); it and new
   accounts get a token that can only change the PIN or log out until the PIN is changed
 - Account recovery via a 24-word BIP39 seed phrase, shown once at account creation (or
   re-issuable from the Users page) — losing the PIN doesn't lose access to encrypted
@@ -919,7 +920,7 @@ cannot be edited, given VPN or a voice profile, or deleted.
 - `/api/generate` requires a login; KTSB's own services (voice, timers, HA gateway,
   notifications) use a service token created automatically on first start
 - Append-only audit log (`logs/audit.log`) covering camera access, admin user actions, shell commands, and rate-limit events; readable via `GET /api/audit/recent` (admin only)
-- Configurable data retention (Settings → General → Logs and data, Expert): nightly cleanup of old interactions, episodes and thought history; conversations and episodes are kept forever by default (0 = unlimited), thought history 30 days
+- Configurable data retention (Settings → Logs/Storage → Logs and data, Expert): nightly cleanup of old interactions, episodes and thought history; conversations and episodes are kept forever by default (0 = unlimited), thought history is kept within a size limit (20 MB by default)
 
 ### VPN and remote access
 
@@ -931,8 +932,8 @@ WireGuard VPN with three per-user access levels:
 | `ai_only` | Chat with the main agent; no home automation writes |
 | `full_access` | Full functionality over VPN |
 
-VPN client configs and QR codes are generated from Settings → Users. Requires a DuckDNS
-hostname and a Caddy reverse proxy (included in the `vpn` Docker profile).
+In Docker, VPN clients and QR codes are made in wg-easy's own page (`vpn` profile). The VPN button on
+the Users page works only on an install that runs directly on the machine. Caddy runs in every profile.
 
 ### Tool permission matrix
 
@@ -970,7 +971,7 @@ manual YAML editing required after the initial install.
 | Page | Purpose |
 |------|---------|
 | Dashboard | Live service status, active users, onboarding checklist |
-| Users | Grouped into «Default users» (built-in Administrator, Household, Unknown person) and the users you create (by role and name); create / edit / delete users, PIN management, VPN client QR codes, voice enrollment, tool permission matrix, parent/child linking |
+| Users | Grouped into «Default users» (built-in Administrator, Household, Unknown person) and the users you create (by role and name); create / edit / delete users, PIN management, VPN client QR codes (not in Docker), voice enrollment, tool permission matrix, parent/child linking |
 | Settings | 13 configuration areas (see below) |
 | Rooms and aliases | Map device names to HA entity IDs; manage room groupings |
 | Nodes | Configure voice and display output nodes (14 types: 6 audio-only, 7 multi audio+display, 1 display-only) |
@@ -993,8 +994,7 @@ whole folder to `configs/.history/_snapshots/`. When several containers start at
 them migrates and the others wait. KTSB sets a damaged or empty file aside before the template
 replaces it.
 
-**Logs** collect in RAM and reach disk every 2 seconds (Settings → General → Logs
-and data) and on shutdown, instead of one disk write per line. The audit log and data files
+**Logs** collect in RAM and reach disk every 2 seconds (Settings → Logs/Storage → Logs and data) and on shutdown, instead of one disk write per line. The audit log and data files
 are still written at once.
 
 ### Settings areas
@@ -1023,7 +1023,7 @@ The same Basic/Expert switch sits in its header.
 
 | Area | What you configure |
 |------|-------------------|
-| General | Location, timezone (one local time for clocks, reminders, quiet hours and dates everywhere, takes effect at once), GUI language, assistant language; **Logs and data** (Expert): how often buffered logs are written to disk (0–30 s, default 2) and how many days conversations, episodes and thought history are kept, with warnings for both directions; **Network and access** (Expert): local and VPN subnets (decide whether a user counts as at home), trusted reverse proxies (the only ones allowed to state the client's address), API documentation on/off (off by default); **VPN**: DuckDNS hostname, WireGuard port |
+| General | Location, timezone (one local time for clocks, reminders, quiet hours and dates everywhere, takes effect at once), GUI language, assistant language; **Logs and data** (on the Logs/Storage tab, Expert): how often buffered logs are written to disk (0–30 s, default 2) and how many days conversations and episodes are kept, with warnings for both directions; **Network and access** (Expert): local and VPN subnets (decide whether a user counts as at home), trusted reverse proxies (the only ones allowed to state the client's address), API documentation on/off (off by default); **VPN**: DuckDNS hostname, WireGuard port |
 | LLM / Models | **Infrastructure:** Docker socket control, running container table. **Per agent role** (main agent, Miss Kåre, Mechanic, Miss Library, fallback, cloud, image, reason_freely): provider (Ollama / vLLM / OpenVINO / cloud), base URL, model selection with installed-model dropdown (pull / delete), thinking mode, keep-warm toggle, model sharing (share_with), GPU assignment, vLLM Docker parameters (gpu_memory_utilization, kv_cache_dtype, max_model_len), Docker restart (keeps the container's entrypoint and port binding, shows «loading model…» until the model answers, and rolls back to the previous container if the new one fails). A yellow mark on a role whose model is not downloaded in Ollama; an amber note on the main agent's card when its model is below the 27B class (basic mode). The pool roles (fallback, Miss Kåre, Miss Library, Mechanic) share one options block — saving any of their cards writes it. **Whisper (speech-to-text):** enable/disable, small / medium / large per household language with «Download» and «Use this», a custom model field, CPU threads (Auto). **Piper (text-to-speech):** one voice model per language, download and activate presets per language; LAN address for speakers. **BGE-M3 embedding:** device (NPU/CPU), model selection, model path. **Semantic memory:** enable/disable, small / medium / large with «Download» and «Use this». **Model storage** (Expert): where downloaded models live |
 | Reflection | **Night sequence** start time; reflection meeting on/off and interval of the background reflection loop; Meeting Leader preset; token limits per participant (no fixed upper limit — a hint shows the recommended range); maximum rounds. **Dev slot:** on/off, topics per meeting; time budget, maximum traces, tool rounds per topic (Expert) |
 | Web & Weather | Weather provider + feature toggles (feels-like, UV, sun times, alerts, air quality, tides, camera weather); 9 HA sensor entity fields; web search provider + fallback (SearXNG / Brave), Brave API key and locale; trusted sources (categories, domains with type and trust level), open web on/off, blocklist; caution level for probability words; work-round deadline; Norwegian law (Lovdata) on/off with «Update now» |
@@ -1157,7 +1157,7 @@ its own provider, address and model in Settings → LLM.
 |------|-----|-------------|
 | **Ollama** | Built into Docker (`ollama` profile), or your own Ollama server | Default; any machine |
 | **vLLM** | External, configured in Settings → LLM (with a Docker restart button) | High-throughput GPU deployment of the main agent |
-| **Cloud** | Any OpenAI-compatible API (HuggingFace router, NVIDIA NIM, …) — endpoint and key in the GUI | Explicit «ask online» questions only (see below) |
+| **Cloud** | Any OpenAI-compatible API (HuggingFace router, NVIDIA NIM, …) — endpoint and key in the GUI | Off by default; when on: «ask online» questions, and Kåre's own use through Miss Library (see below) |
 
 **What a fresh install runs.** The built-in Ollama with `huihui_ai/qwen3.5-abliterated:9b`
 for every role (one model in memory), thinking off, 32k context. This is **basic mode**:
@@ -1176,8 +1176,9 @@ you configure in the GUI are always allowed: no security barrier (fetch guard, p
 port binding) blocks them. Choosing «own Ollama server» in onboarding takes effect at once,
 without a restart.
 
-**Cloud has no tools.** A cloud model answers only when the user explicitly asks to «use
-online» / «ask online»; it does not control the house, read memory or use cameras. There is
+**Cloud has no tools.** The cloud is off by default. When an admin switches it on, only roles
+with the online permission (by default teens and older) reach it: by asking for it, or through
+Kåre using it on his own. It does not control the house, read memory or use cameras. There is
 no automatic fallback to the cloud — tool calling needs a local model.
 
 **Fallback.** When the main model is unreachable, the main agent switches to the fallback
@@ -1268,8 +1269,8 @@ _The default 9B model needs about 6.6 GB on its own. With a GPU, the LLM stays i
 - PIN-based login (bcrypt hashed); minimum 6 digits for new and changed PINs; trivial patterns blocked (all-same digits, ascending/descending sequences such as `1234` or `9876`)
 - Existing PINs shorter than 6 digits remain valid until the user changes their PIN
 - JWT session tokens (HS256, random secret per install); expiry configurable — default 4 hours; logout revokes the session key
-- Forced PIN change on first login, enforced in the backend: until the PIN is changed, the token can only change the PIN or log out (this covers the default `admin` / `1234`)
-- Failed logins and recoveries: 5 per 15 minutes per account, 30 per 15 minutes per address
+- Forced PIN change on first login, enforced in the backend: until the PIN is changed, the token can only change the PIN or log out (this covers the first admin login with the one-time code)
+- Failed logins and recoveries: 5 per 15 minutes per account, 30 per 15 minutes per address (not counted per address where Docker Desktop hides it)
 - Request rate limiting: 20 requests/min per user on `POST /api/generate` → HTTP 429 + `Retry-After` header; only KTSB's own services, with the service token, are exempt
 - `POST /api/generate` requires a login or the service token; the user comes from the login, never from the request body
 
@@ -1284,13 +1285,13 @@ _The default 9B model needs about 6.6 GB on its own. With a GPU, the LLM stays i
 
 - All API endpoints require authentication (`require_auth`, `require_admin`, or the service token), on the API (8000), HA gateway (8002) and voice bridge (8011) alike; a user reads only their own chat and notifications. The few open routes are harmless (root page, GUI language, assistant name), and a test fails when a new endpoint is added without a lock
 - **Trusted proxies**: `X-Forwarded-For` is only believed from proxies listed in Settings → General → Network and access (default: the bundled Caddy and the same host), so a client cannot fake its address to get past the login limit
-- Network context (local / VPN / external) fails closed: when in doubt, a client is not treated as local
+- Network context (local / VPN / external) fails closed: when in doubt, a client is not treated as local. On Docker Desktop, where the source is hidden, Settings → General → «At home or not?» decides; an updated install starts as at home
 - API documentation (`/docs`, `/redoc`, `/openapi.json`) is off by default; switch in the same card
 - Settings, model configuration, service addresses, token stubs, hardware and service states are readable by admins only, and only admins can run the connection test (so nobody else can make the server fetch an address of their choice); a test fails on any new settings read open to non-admins
-- CORS on the API: `cors_origins` in `settings.yaml`, default `same-host` (only pages served from the machine name or address the browser used for the API — KTSB's own GUI); add exact origins for your own pages and restart the API. The voice bridge (8011) still allows any origin. Sessions are Bearer tokens in the browser's session storage, not cookies, and credentials are not allowed across origins
+- CORS on the API: `cors_origins` in `settings.yaml`, default `same-host` (only pages served from the machine name or address the browser used for the API — KTSB's own GUI); add exact origins for your own pages and restart the API. The voice bridge (8011) follows the same list. Sessions are Bearer tokens in the browser's session storage, not cookies, and credentials are not allowed across origins
 - In Docker, only the GUI (5173), API (8000), Caddy (80/443), voice (8011, every profile — TVs and Cast fetch media from it) and, with its profile, VPN are published; Ollama, HA gateway, embedding, semantic-embed and SearXNG stay inside Docker, and Qdrant is published on the host's loopback only. The "Restart vLLM" button keeps the port's IP binding
 - Qdrant is reachable only from the Docker network and the host's loopback; an API key can be set in `configs/qdrant.env` (a fresh install has none)
-- Image and camera snapshot endpoints accept the JWT either as a bearer header or a `?token=` query parameter (browser `<img>` tags cannot send headers); `/api/image/<id>` serves a picture only to its owner or an admin
+- Image and camera snapshot endpoints accept the login only in the Authorization header, never in the address; `/api/image/<id>` serves a picture only to its owner or an admin
 - **Docker socket**: `kaare-api` mounts `/var/run/docker.sock` so the GUI's restart buttons work. Anyone who could run code inside the API container could control Docker on the host — leave the mount out if you don't need the buttons
 
 ### Encryption infrastructure (Phase 1)
@@ -1338,19 +1339,18 @@ you enter yourself; they are not listed.)
 | A request for each page found (user agent names KTSB, its version and the project page) | The websites in the results | **Default on**, with web search | As for web search |
 | The name of the organisation or product asked about | Wikidata, then that organisation's own website | **Default on**, when a web search is about a named subject | As for web search |
 | Your location (latitude and longitude); a place name you ask about | The weather service (met.no by default); OpenStreetMap's place search for named places | **Default on**, when someone asks about the weather | Remove `get_weather` from roles on the Users page |
-| Your IP address and browser details (a font request) | Google Fonts | **Default on**, whenever someone opens the web interface | — not switchable yet; the next release ships the fonts with KTSB |
 | A request for the list of releases | GitHub | **Default on**, when an admin opens the Maintenance page on an updatable Docker install (at most every 6 hours) | — (the request carries no user data) |
 | Downloads of the speech-to-text model and a Piper voice | Hugging Face | **Default on** with the `full` profile, on the first start of the voice service; without `full` only when speech is first used | Leave `full` out of `COMPOSE_PROFILES` and do not use speech |
 | Your location | Kartverket or Stormglass (tides) | Only when tides are switched on | Settings → Web Search & Weather |
 | The image description | The image provider (Hugging Face by default) | Only when an API key is set | Remove the key, or switch image generation off in Settings → LLM / Models |
-| The question you asked (and the cloud role's own system text — no memory or history) | The cloud provider you configured | Only when you explicitly ask it to «ask online» | Leave the cloud role without a key |
+| The question you asked (and the cloud role's own system text — no memory or history) | The cloud provider you configured | Only when an admin has switched the cloud on: when you ask for it, or when Kåre uses it on his own for a role that may | Settings → LLM / Models → Cloud LLM off (the default) |
 | Downloads of the open law datasets (no user data) | Lovdata | Only when Norwegian law is switched on (off by default) | Settings → Web Search & Weather |
 | Model and image downloads | Ollama's library, Hugging Face, GitHub's container registry | Only when you click Pull / Download / Update KTSB, or run `docker compose pull` | Don't click |
 | Your domain name | Let's Encrypt (HTTPS certificate) | Only when `KAARE_DOMAIN` in `.env` is a real domain | `KAARE_DOMAIN=localhost` |
 
 ### Data retention
 
-Configurable in Settings → General → Logs and data (Expert). The nightly Step 0 deletes conversations and LTM episodes older than the set limit (default `0` = keep forever) and thought history older than 30 days by default. The nightjob removes Argus events older than 30 days.
+Configurable in Settings → Logs/Storage → Logs and data (Expert). The nightly Step 0 deletes conversations and LTM episodes older than the set limit (default `0` = keep forever) and keeps thought history within 20 MB by default. Argus events are kept within 2 GB by default, oldest first.
 
 **Key files:** `kaare_core/users/auth.py`, `kaare_core/users/store.py`, `kaare_core/users/profile_manager.py`, `kaare_core/crypto.py`, `kaare_core/session_keys.py`, `kaare_core/rate_limiter.py`, `kaare_core/audit.py`, `kaare_core/vpn.py`, `kaare_core/client_ip.py`, `kaare_core/service_auth.py`, `kaare_core/agents/mechanic/shell_guard.py`, `adapters/web_fetch.py`
 

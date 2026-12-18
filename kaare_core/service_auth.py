@@ -14,14 +14,14 @@ import hmac
 import logging
 import os
 import secrets
-from pathlib import Path
 
 from kaare_core import config_store
+from kaare_core.paths import ktsb_root
 
 logger = logging.getLogger(__name__)
 
 SERVICE_HEADER = "X-Kaare-Service-Token"
-_TOKEN_PATH = Path("/kaare/configs/service_token.env")
+_TOKEN_PATH = ktsb_root() / "configs/service_token.env"
 _KEY = "KAARE_SERVICE_TOKEN"
 _cache: dict = {"mtime": None, "token": ""}
 

@@ -39,13 +39,14 @@ from kaare_core.memory.memory_embed_models import (
 )
 from kaare_core.memory.semantic_reindex import reindex_all
 from kaare_core.model_jobs import SingleJob
+from kaare_core.paths import ktsb_root
 from kaare_core.routers.router_system import restart_service_blocking
 from kaare_core.users.auth import require_admin as _require_admin
 
 router = APIRouter()
 
-_SERVICES_PATH = Path("/kaare/configs/services.yaml")
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_SERVICES_PATH = ktsb_root() / "configs/services.yaml"
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
 SERVICE_READY_TIMEOUT = 180.0
 DOWNLOAD_TIMEOUT = 3600.0
 

@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { apiLogin, apiUpdatePin, type KaareUser } from "../services/api";
+import { apiFirstLoginPending, apiLogin, apiUpdatePin, type KaareUser } from "../services/api";
 import { useAuth } from "@/hooks/useAuth";
 import { loginTheme } from "../theme";
 import { SeedModal } from "./admin/Users";
@@ -60,6 +60,8 @@ export default function Login() {
   const [newPin2, setNewPin2] = useState("");
   const [pinError, setPinError] = useState("");
   const [pinLoading, setPinLoading] = useState(false);
+  const [firstLoginPending, setFirstLoginPending] = useState(false);
+  useEffect(() => { apiFirstLoginPending().then(setFirstLoginPending).catch(() => {}); }, []);
   const [freshSeed, setFreshSeed] = useState<string | null>(null);
   const [afterSeedRole, setAfterSeedRole] = useState("");
 
@@ -146,6 +148,12 @@ export default function Login() {
             {t("privacy.forgot_pin")}
           </button>
         </div>
+        {/* P120-u01 E7: where the first login's one-time code is — only while the first admin must still choose a PIN */}
+        {!isReauth && firstLoginPending && (
+          <div style={{ color: "#666", fontSize: 12, textAlign: "center", marginTop: 18, lineHeight: 1.5 }}>
+            {t("login.first_login_hint")}
+          </div>
+        )}
       </div>
 
       {mustChange && (

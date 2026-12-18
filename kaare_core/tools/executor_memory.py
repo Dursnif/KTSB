@@ -5,17 +5,28 @@ from pathlib import Path
 
 import yaml
 
-from kaare_core import receipts
+from kaare_core import receipts, turn_lang
 from kaare_core.config import ADMIN_ONLY_TOOLS
 from kaare_core.crypto import unseal
 from kaare_core.memory.long_term import USER_GLOBAL, get_ltm
 from kaare_core.memory.semantic_memory import search_memory
+from kaare_core.paths import ktsb_root
 from kaare_core.session_keys import resolve_key_sync
+from kaare_core.tools.arg_coerce import str_list
 from kaare_core.tools.i18n import get_lang, t
 from kaare_core.tools.think_cache import format_for_kare, read_think_history
 from kaare_core.users.store import get_user
 
-_SETTINGS_PATH = Path("/kaare/configs/settings.yaml")
+_SETTINGS_PATH = ktsb_root() / "configs/settings.yaml"
+
+
+def _stm_history_dir() -> Path:
+    """Folder of the daily STM copies (settings.yaml stm.history_dir); missing or blank = the default."""
+    try:
+        chosen = (yaml.safe_load(_SETTINGS_PATH.read_text(encoding="utf-8")).get("stm") or {}).get("history_dir")
+    except Exception:
+        chosen = None
+    return Path(chosen) if chosen else ktsb_root() / "state/stm_history"
 
 MEMORY_TOOLS = {
     "memory",
@@ -60,14 +71,7 @@ def _get_stm_history(
     arguments["_allow_system_key"] — currently only kaare_dev_meeting.py's Kåre tool
     loop sets that, for its own unattended tool calls during the nightly dev meeting.
     """
-    try:
-        hist_dir = Path(
-            yaml.safe_load(_SETTINGS_PATH.read_text(encoding="utf-8"))
-            .get("stm", {})
-            .get("history_dir", "/kaare/state/stm_history")
-        )
-    except Exception:
-        hist_dir = Path("/kaare/state/stm_history")
+    hist_dir = _stm_history_dir()
 
     if not hist_dir.exists():
         return t("mem_no_stm_history", lang)
@@ -138,7 +142,7 @@ def _get_stm_history(
 
 
 def _read_inner_thoughts(lang: str = "nb") -> str:
-    path = Path("/kaare/state/inner_thoughts.txt")
+    path = ktsb_root() / "state/inner_thoughts.txt"
     if not path.exists() or not path.stat().st_size:
         return t("mem_no_inner_thoughts", lang)
     try:
@@ -152,8 +156,8 @@ def _read_inner_thoughts(lang: str = "nb") -> str:
     return content if content else t("mem_no_inner_thoughts", lang)
 
 
-REFLECTIONS_DIR = Path("/kaare/state/memory/reflections")  # J22: shared (old, before per-user) files + <user>/ folders
-REFLECTION_LATEST = Path("/kaare/state/memory/reflection_latest.md")  # the shared latest (from before the per-user folders)
+REFLECTIONS_DIR = ktsb_root() / "state/memory/reflections"  # J22: shared (old, before per-user) files + <user>/ folders
+REFLECTION_LATEST = ktsb_root() / "state/memory/reflection_latest.md"  # the shared latest (from before the per-user folders)
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _USER = re.compile(r"^[^/\\.][^/\\]{0,63}$")
 
@@ -195,15 +199,15 @@ def _read_reflection(date: str | None = None, lang: str = "nb", user_id: str = "
 
 def _read_dev_meeting(date: str | None = None, lang: str = "nb") -> str:
     if date:
-        path = Path(f"/kaare/state/memory/dev_meetings/{date}.md")
+        path = Path(f"{ktsb_root()}/state/memory/dev_meetings/{date}.md")
         if not path.exists():
-            available = sorted(Path("/kaare/state/memory/dev_meetings").glob("*.md"))
+            available = sorted((ktsb_root() / "state/memory/dev_meetings").glob("*.md"))
             dates = (
                 ", ".join(p.stem for p in available[-5:]) if available else t("mem_no_dates", lang)
             )
             return t("mem_no_dev_meeting", lang, date=date, dates=dates)
     else:
-        path = Path("/kaare/state/memory/dev_meeting_latest.md")
+        path = ktsb_root() / "state/memory/dev_meeting_latest.md"
         if not path.exists():
             return t("mem_no_dev_meeting_file", lang)
     try:
@@ -272,9 +276,7 @@ def _verify_interactions(ids, verdict: str, user_id: str, lang: str = "nb", rece
         return t("mem_no_ids", lang)
     uid = user_id if user_id else USER_GLOBAL
     try:
-        if isinstance(ids, str):
-            ids = [x.strip() for x in ids.strip("[] ").split(",") if x.strip()]
-        ids_int = [int(i) for i in ids]
+        ids_int = [int(i) for i in str_list(ids, split_spaces=True)]  # arrives as a JSON string live
         updated = get_ltm().mark_interactions(ids=ids_int, verdict=verdict, user_id=uid)
         verdict_labels = {
             "verified": t("mem_verdict_verified", lang),
@@ -336,7 +338,7 @@ def _is_admin_caller(user_id: str) -> bool:
 
 
 async def dispatch(name: str, arguments: dict) -> str:
-    lang = get_lang(arguments.get("_user_id", "global"))
+    lang = turn_lang.of_args(arguments, get_lang)
 
     # Shared logs with other users' text — admin only, fail closed (see config.ADMIN_ONLY_TOOLS).
     if name in ADMIN_ONLY_TOOLS and not _is_admin_caller(arguments.get("_user_id", "")):

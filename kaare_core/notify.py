@@ -19,13 +19,14 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from pathlib import Path
 
 import httpx
 import yaml
 
+from kaare_core import access
 from kaare_core.app_state import get_stm
 from kaare_core.config import get_service, get_settings, now_local
+from kaare_core.paths import ktsb_root
 from kaare_core.service_auth import service_headers
 from kaare_core.tools.i18n import get_lang, t
 from kaare_core.tools.timer_service import queue_chat_notification
@@ -33,7 +34,7 @@ from kaare_core.users.profile_manager import load_profile
 
 logger = logging.getLogger("notify")
 
-_NODES_PATH = Path("/kaare/configs/nodes.yaml")
+_NODES_PATH = ktsb_root() / "configs/nodes.yaml"
 
 
 class Urgency(StrEnum):
@@ -102,14 +103,16 @@ def _resolve_sound_node(user_id: str) -> str | None:
     return None
 
 
-async def _tts(node_id: str, message: str, lang: str = "nb") -> None:
+async def _tts(node_id: str, message: str, lang: str = "nb", user_id: str = "") -> None:
     try:
         voice_bridge = get_service("internal", "voice_bridge")
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(
                 f"{voice_bridge}/speak",
                 json={"text": message, "target": node_id, "lang": lang},
-                headers=service_headers(),
+                # the speaker decides again for the recipient of the notification (P120-u01)
+                headers={**service_headers(), **access.headers(access.make(
+                    rid=access.current().rid, user_id=user_id, network="local", source="notify"))},
             )
             resp.raise_for_status()
         logger.info("[notify] TTS sent to node '%s'", node_id)
@@ -161,13 +164,23 @@ async def _push_notify(user_id: str, message: str) -> None:
         entity = (services.get("ha_notify_entity") or "").strip()
         if not entity:
             return
+        # A push to the user's phone passes the one gate like everything else (P120-u01): decided for the recipient.
+        decision = access.decide(access.NOTIFY, {"to": user_id},
+                                 ctx=access.make(rid=access.current().rid, user_id=user_id, network="local",
+                                                 source="notify"))
+        if not decision:
+            logger.info("[notify] push for '%s' refused by the gate (%s)", user_id, decision.step)
+            return
+        # «notify.mobile_app_my_phone» (GUI hint) → HA service notify/mobile_app_my_phone; a bare name means the same
+        domain, _, service = entity.rpartition(".")
         await asyncio.get_event_loop().run_in_executor(
             None,
-            lambda: call_ha_service(entity, {"message": message, "title": "Kåre"}),
+            access.bound(lambda: call_ha_service(domain or "notify", service,
+                                                 {"message": message, "title": "Kåre"})),
         )
         logger.info("[notify] Push sent via '%s' for user '%s'", entity, user_id)
     except Exception as e:
-        logger.warning("[notify] Push failed for user '%s': %s", user_id, e)
+        logger.warning("[notify] Push failed for user '%s' rid=%s: %s", user_id, access.current().rid, e)
 
 
 async def notify_user(
@@ -201,19 +214,19 @@ async def notify_user(
 
         elif urgency == Urgency.MEDIUM:
             if not _is_quiet_hours() and node and channel != "chat":
-                await _tts(node, message, lang)
+                await _tts(node, message, lang, user_id)
             else:
                 _inject_stm(user_id, message)
 
         elif urgency == Urgency.HIGH:
             if node and channel != "chat":
-                await _tts(node, message, lang)
+                await _tts(node, message, lang, user_id)
             else:
                 _inject_stm(user_id, message)
 
         elif urgency == Urgency.CRITICAL:
             if node and channel != "chat":
-                await _tts(node, message, lang)
+                await _tts(node, message, lang, user_id)
             _inject_stm(user_id, message)
             await _push_notify(user_id, message)
 

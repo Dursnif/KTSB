@@ -19,7 +19,7 @@ from adapters.frigate_adapter import (
     get_cameras,
 )
 from adapters.llm_adapter import ask_llm, ask_llm_role
-from kaare_core import model_enforcement, receipts, rooms
+from kaare_core import model_enforcement, receipts, rooms, turn_lang
 from kaare_core.audit import audit_log as _audit
 from kaare_core.config import get_local_tz, local_from_ts, now_local, role_may_analyse_camera
 from kaare_core.domain import frigate_store as domain_store
@@ -78,7 +78,7 @@ def _may_analyse(uid: str) -> bool:
 
 
 async def dispatch(name: str, arguments: dict) -> str:
-    lang = get_lang(arguments.get("_user_id", "global"))
+    lang = turn_lang.of_args(arguments, get_lang)
 
     if name in ("camera", "kamera"):
         return await _kamera(arguments, lang)
@@ -289,6 +289,9 @@ async def _kamera(arguments: dict, lang: str = "nb") -> str:
             return t("cam_frigate_error", lang, error=e)
         if not events:
             return t("cam_no_frigate_events", lang)
+        # P164 F5 prep (s05 U3.3): Frigate's names (faces, known plates) only for a logged-in household user — the same
+        # check as `events` / `last_seen`; opted-out names are already dropped at the door (fetch_events → strip_event)
+        names = await asyncio.to_thread(frigate_query.names_allowed, _uid)
         lines = []
         for ev in events:
             ts_raw = ev.get("start_time") or ev.get("ts", 0)
@@ -296,11 +299,12 @@ async def _kamera(arguments: dict, lang: str = "nb") -> str:
                 ts_str = local_from_ts(float(ts_raw)).strftime("%d.%m %H:%M:%S")
             except Exception:
                 ts_str = str(ts_raw)
-            cam = ev.get("camera_friendly") or ev.get("camera", "?")
+            cam = _camera_display(ev["camera"]) if ev.get("camera") else (ev.get("camera_friendly") or "?")  # N54 B1
             lbl = ev.get("label", "?")
             conf = event_score(ev)
-            face = ev.get("_face_name") or ev.get("sub_label") or ""
-            face_str = f" — ansikt: {face}" if face else ""
+            sub = ev.get("sub_label")
+            face = ev.get("_face_name") or (sub[0] if isinstance(sub, (list, tuple)) and sub else sub) or ""
+            face_str = f" — {t('cam_face_name', lang, name=face)}" if face and names else ""
             eid = ev.get("id", "")
             eid_str = f" [event_id: {eid}]" if eid else ""
             lines.append(f"[{ts_str}] {cam}: {lbl} ({int(float(conf) * 100)}%){face_str}{eid_str}")
@@ -814,6 +818,9 @@ async def _compat_hent_frigate_hendelser(arguments: dict, lang: str = "nb") -> s
         return t("cam_frigate_error", lang, error=e)
     if not events:
         return t("cam_no_frigate_events", lang)
+    # N54: names only as the «frigate» action gives them — a logged-in household user whose role may see names
+    # (opted-out people are already dropped at the door: fetch_events → strip_event)
+    names = await asyncio.to_thread(frigate_query.names_allowed, arguments.get("_user_id"))
     lines = []
     for ev in events:
         ts_raw = ev.get("start_time") or ev.get("ts", 0)
@@ -821,11 +828,13 @@ async def _compat_hent_frigate_hendelser(arguments: dict, lang: str = "nb") -> s
             ts_str = local_from_ts(float(ts_raw)).strftime("%d.%m %H:%M:%S")
         except Exception:
             ts_str = str(ts_raw)
-        cam = ev.get("camera_friendly") or ev.get("camera", "?")
+        cam = _camera_display(ev["camera"]) if ev.get("camera") else (ev.get("camera_friendly") or "?")  # N54 B1
         lbl = ev.get("label", "?")
         conf = event_score(ev)
-        face = ev.get("_face_name") or ev.get("sub_label") or ""
-        face_str = f" — ansikt: {face}" if face else ""
+        sub = ev.get("sub_label")
+        face = ev.get("_face_name") or sub or ""
+        face = face[0] if isinstance(face, (list, tuple)) and face else face
+        face_str = f" — {t('cam_face_name', lang, name=face)}" if face and names else ""
         eid = ev.get("id", "")
         eid_str = f" [event_id: {eid}]" if eid else ""
         lines.append(f"[{ts_str}] {cam}: {lbl} ({int(float(conf) * 100)}%){face_str}{eid_str}")

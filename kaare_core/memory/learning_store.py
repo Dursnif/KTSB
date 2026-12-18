@@ -25,13 +25,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from kaare_core.memory.agenda_themes import TOOL_HINT_SOURCES, normalize_theme, resolve_theme
+from kaare_core.paths import ktsb_root
 from kaare_core.storage import sqlite_files
 from kaare_core.tools.trace_reader import tools_by_rid
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path("/kaare/state/memory/learning.db")
-LEGACY_KARE_LIST = Path("/kaare/state/lister/kare_huske.json")
+DB_PATH = ktsb_root() / "state/memory/learning.db"
+LEGACY_KARE_LIST = ktsb_root() / "state/lister/kare_huske.json"
 
 # Grouping: how many recent inbox rows a new row is compared against, and how similar the
 # normalized texts must be to join the same topic. Same threshold as the kare list's own
